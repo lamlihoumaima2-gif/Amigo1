@@ -57,10 +57,17 @@ function isRateLimitError(err: unknown): boolean {
   );
 }
 
+function needsRepoTools(text: string): boolean {
+  return /(github|vercel|repo|commit|deploy|color|colors|theme|style|css|ui|design|layout|patch|لون|ألوان|الوان|جمالية|تصميم|تلوين|واجهة|تغيير|تعديل|تحديث|برمجة|كود|ملف|ملفات|ميزة|مستودع|جيت|جيتهب|جيت هب|فيرسيل|فيرسال|نشر|couleur|thème|theme|modifier|changer|créer|fichier|dépôt|déployer)/i.test(
+    text
+  );
+}
+
 function buildFallbackChain(
   _isCoding: boolean,
   hasBinaryMedia = false,
-  useWebSearch = false
+  useWebSearch = false,
+  isRepoTask = false
 ): RouterCandidate[] {
   const hasGemini = Boolean(process.env.GEMINI_API_KEY?.trim());
   const hasGroq = Boolean(process.env.GROQ_API_KEY?.trim());
@@ -81,6 +88,16 @@ function buildFallbackChain(
       chain.push({ provider: "Gemini", model: "gemini-flash-lite-latest" });
       chain.push({ provider: "Gemini", model: "gemini-flash-latest" });
     }
+    if (hasGroq) {
+      chain.push({ provider: "Groq", model: "llama-3.3-70b-versatile" });
+    }
+    return chain;
+  }
+
+  // Multi-step GitHub/Vercel repository edits work most reliably on Gemini tool-calling
+  if (isRepoTask && hasGemini) {
+    chain.push({ provider: "Gemini", model: "gemini-flash-latest" });
+    chain.push({ provider: "Gemini", model: "gemini-flash-lite-latest" });
     if (hasGroq) {
       chain.push({ provider: "Groq", model: "llama-3.3-70b-versatile" });
     }
@@ -578,9 +595,46 @@ async function executeAgentTool(
     return { status: "updated", lang: targetLang };
   }
 
+  if (name === "check_vercel_deployments") {
+    const vToken = process.env.VERCEL_TOKEN?.trim() || "";
+    const projectId = process.env.VERCEL_PROJECT_ID?.trim() || "";
+    if (!vToken || !projectId) {
+      return {
+        status: "not_configured",
+        message: "VERCEL_TOKEN or VERCEL_PROJECT_ID is not configured on Vercel.",
+      };
+    }
+    try {
+      const vRes = await withTimeout(
+        fetch(
+          `https://api.vercel.com/v6/deployments?projectId=${encodeURIComponent(projectId)}&limit=3`,
+          { headers: { Authorization: `Bearer ${vToken}` } }
+        ),
+        10000,
+        "Vercel(deployments)"
+      );
+      if (!vRes.ok) {
+        return { status: "error", httpStatus: vRes.status, message: "Failed to query Vercel deployments" };
+      }
+      const data = (await vRes.json()) as {
+        deployments?: Array<{ uid?: string; url?: string; state?: string; created?: number }>;
+      };
+      const deployments = (data.deployments ?? []).slice(0, 3).map((d) => ({
+        uid: typeof d.uid === "string" ? d.uid : "",
+        url: typeof d.url === "string" ? `https://${d.url}` : null,
+        state: typeof d.state === "string" ? d.state : "UNKNOWN",
+        created: typeof d.created === "number" ? new Date(d.created).toISOString() : null,
+      }));
+      return { status: "ok", deployments };
+    } catch {
+      return { status: "error", message: "Network error querying Vercel deployments" };
+    }
+  }
+
   if (
     name === "list_files" ||
     name === "read_file" ||
+    name === "patch_file" ||
     name === "write_file" ||
     name === "delete_file"
   ) {
@@ -667,7 +721,32 @@ async function executeAgentTool(
         fileData.encoding === "base64" && typeof fileData.content === "string"
           ? Buffer.from(fileData.content.replace(/\n/g, ""), "base64").toString("utf8")
           : "";
-      const truncated = decoded.length > 24000;
+      const allLines = decoded.split("\n");
+      const totalLines = allLines.length;
+      const startLine =
+        typeof args.startLine === "number" && Number.isFinite(args.startLine)
+          ? Math.max(1, Math.floor(args.startLine))
+          : null;
+      const endLine =
+        typeof args.endLine === "number" && Number.isFinite(args.endLine)
+          ? Math.max(startLine ?? 1, Math.floor(args.endLine))
+          : null;
+
+      let outputContent = decoded;
+      let truncated = false;
+      if (startLine !== null || endLine !== null) {
+        const s = (startLine ?? 1) - 1;
+        const e = Math.min(totalLines, endLine ?? s + 250);
+        outputContent = allLines.slice(s, e).join("\n");
+        if (outputContent.length > 45000) {
+          outputContent = outputContent.slice(0, 45000);
+          truncated = true;
+        }
+      } else if (outputContent.length > 45000) {
+        outputContent = outputContent.slice(0, 45000);
+        truncated = true;
+      }
+
       executedActions.push({
         type: "githubAction",
         label: lang === "fr" ? `GitHub : lu ${filePath}` : `GitHub: تمت قراءة ${filePath}`,
@@ -677,9 +756,171 @@ async function executeAgentTool(
         status: "ok",
         path: filePath,
         branch,
+        totalLines,
         size: fileData.size ?? decoded.length,
         truncated,
-        content: decoded.slice(0, 24000),
+        content: outputContent,
+      };
+    }
+
+    if (name === "patch_file") {
+      if (isBlockedWritePath(filePath)) {
+        executedActions.push({
+          type: "githubAction",
+          label:
+            lang === "fr"
+              ? `Modification bloquée (fichier protégé) : ${filePath}`
+              : `تم حظر تعديل ملف محمي: ${filePath}`,
+          payload: { operation: "blocked", path: filePath },
+        });
+        return {
+          status: "blocked_protected_file",
+          path: filePath,
+          message: "Writing to secret/rules/lock files is forbidden.",
+        };
+      }
+
+      const rawOldText = typeof args.oldText === "string" ? args.oldText : "";
+      const rawNewText = typeof args.newText === "string" ? args.newText : "";
+      const commitMessage =
+        sanitizeString(args.commitMessage, 160) || `chore(amigo): update ${filePath}`;
+
+      if (!rawOldText) {
+        return { status: "error", message: "oldText must be a non-empty exact snippet from the file." };
+      }
+
+      const getRes = await withTimeout(
+        fetch(`${contentsUrl}?ref=${encodeURIComponent(branch)}`, { headers: ghHeaders }),
+        12000,
+        "GitHub(patch_file_read)"
+      );
+      if (!getRes.ok) {
+        return { status: "error", httpStatus: getRes.status, path: filePath, message: "File not found for patching" };
+      }
+      const existingData = (await getRes.json()) as {
+        sha?: string;
+        content?: string;
+        encoding?: string;
+      };
+      if (
+        typeof existingData.sha !== "string" ||
+        existingData.encoding !== "base64" ||
+        typeof existingData.content !== "string"
+      ) {
+        return { status: "error", path: filePath, message: "Unreadable existing file content" };
+      }
+
+      const existingText = Buffer.from(existingData.content.replace(/\n/g, ""), "base64").toString("utf8");
+      const usesCrLf = existingText.includes("\r\n");
+      const normalizedExisting = usesCrLf ? existingText.replace(/\r\n/g, "\n") : existingText;
+      const normalizedOld = rawOldText.replace(/\r\n/g, "\n");
+      const normalizedNew = rawNewText.replace(/\r\n/g, "\n");
+
+      const firstIdx = normalizedExisting.indexOf(normalizedOld);
+      if (firstIdx === -1) {
+        return {
+          status: "error",
+          path: filePath,
+          message:
+            "oldText was not found in the current file. Call read_file on this path and copy the exact lines before patching.",
+        };
+      }
+      const secondIdx = normalizedExisting.indexOf(normalizedOld, firstIdx + normalizedOld.length);
+      if (secondIdx !== -1) {
+        return {
+          status: "error",
+          path: filePath,
+          message:
+            "oldText matched multiple locations. Provide a few more surrounding lines so the match is unique.",
+        };
+      }
+
+      let updatedText =
+        normalizedExisting.slice(0, firstIdx) +
+        normalizedNew +
+        normalizedExisting.slice(firstIdx + normalizedOld.length);
+      if (usesCrLf) {
+        updatedText = updatedText.replace(/\n/g, "\r\n");
+      }
+
+      if (!updatedText.trim() || updatedText.length > 90000) {
+        return { status: "error", message: "Updated file must be non-empty and under 90KB." };
+      }
+
+      if (
+        existingText.length > 400 &&
+        updatedText.length < existingText.length * 0.4 &&
+        !hasExplicitDeleteApproval(latestUserText)
+      ) {
+        executedActions.push({
+          type: "githubAction",
+          label:
+            lang === "fr"
+              ? `Approbation requise avant remplacement majeur : ${filePath}`
+              : `مطلوب موافقة قبل استبدال جزء كبير من: ${filePath}`,
+          payload: { operation: "blocked", path: filePath },
+        });
+        return {
+          status: "approval_required_major_overwrite",
+          path: filePath,
+          existingChars: existingText.length,
+          newChars: updatedText.length,
+          requiredQuestion: "هل أوافق على الحذف؟",
+          instruction:
+            "STOP. Do not overwrite this file yet. Explain to the user why most of its code would be replaced and ask explicitly: هل أوافق على الحذف؟",
+        };
+      }
+
+      const contentBase64 = Buffer.from(updatedText, "utf8").toString("base64");
+      const putRes = await withTimeout(
+        fetch(contentsUrl, {
+          method: "PUT",
+          headers: ghHeaders,
+          body: JSON.stringify({
+            message: commitMessage,
+            content: contentBase64,
+            branch,
+            sha: existingData.sha,
+          }),
+        }),
+        15000,
+        "GitHub(patch_file)"
+      );
+      const putData = (await putRes.json().catch(() => ({}))) as {
+        message?: string;
+        commit?: { sha?: string; html_url?: string };
+      };
+      if (!putRes.ok) {
+        return { status: "error", httpStatus: putRes.status, message: putData.message || "GitHub patch failed" };
+      }
+
+      let vercelHookTriggered = false;
+      const hookUrl = isAllowedVercelHook(process.env.VERCEL_DEPLOY_HOOK_URL);
+      if (hookUrl) {
+        try {
+          const hookRes = await withTimeout(fetch(hookUrl, { method: "POST" }), 5000, "Vercel(hook)");
+          vercelHookTriggered = hookRes.ok;
+        } catch {
+          vercelHookTriggered = false;
+        }
+      }
+
+      const commitUrl =
+        typeof putData.commit?.html_url === "string" && isSafeHttpUrl(putData.commit.html_url)
+          ? putData.commit.html_url
+          : null;
+      executedActions.push({
+        type: "githubAction",
+        label: lang === "fr" ? `GitHub : modifié ${filePath}` : `GitHub: تم تعديل ${filePath}`,
+        payload: { operation: "write_file", path: filePath, commitUrl },
+      });
+      return {
+        status: "written",
+        path: filePath,
+        branch,
+        commitSha: typeof putData.commit?.sha === "string" ? putData.commit.sha : null,
+        commitUrl,
+        vercelHookTriggered,
       };
     }
 
@@ -699,8 +940,8 @@ async function executeAgentTool(
       const content = typeof args.content === "string" ? args.content : "";
       const commitMessage =
         sanitizeString(args.commitMessage, 160) || `chore(amigo): update ${filePath}`;
-      if (!content.trim() || content.length > 64000) {
-        return { status: "error", message: "Content must be non-empty and under 64KB." };
+      if (!content.trim() || content.length > 90000) {
+        return { status: "error", message: "Content must be non-empty and under 90KB." };
       }
 
       let existingSha: string | undefined;
@@ -765,6 +1006,18 @@ async function executeAgentTool(
       if (!putRes.ok) {
         return { status: "error", httpStatus: putRes.status, message: putData.message || "GitHub write failed" };
       }
+
+      let vercelHookTriggered = false;
+      const hookUrl = isAllowedVercelHook(process.env.VERCEL_DEPLOY_HOOK_URL);
+      if (hookUrl) {
+        try {
+          const hookRes = await withTimeout(fetch(hookUrl, { method: "POST" }), 5000, "Vercel(hook)");
+          vercelHookTriggered = hookRes.ok;
+        } catch {
+          vercelHookTriggered = false;
+        }
+      }
+
       const commitUrl =
         typeof putData.commit?.html_url === "string" && isSafeHttpUrl(putData.commit.html_url)
           ? putData.commit.html_url
@@ -780,6 +1033,7 @@ async function executeAgentTool(
         branch,
         commitSha: typeof putData.commit?.sha === "string" ? putData.commit.sha : null,
         commitUrl,
+        vercelHookTriggered,
       };
     }
 
@@ -1101,6 +1355,7 @@ const baseFunctionTools = [
         skillName: { type: "string", description: "Exact or matching name of the learned skill." },
         values: {
           type: "object",
+          additionalProperties: { type: "string" },
           description: "Key-value pairs matching the skill's fields.",
         },
       },
@@ -1148,7 +1403,7 @@ const baseFunctionTools = [
     type: "function" as const,
     name: "read_file",
     description:
-      "Read the full UTF-8 content of a file in the connected GitHub repository. Always read a file before editing or proposing to delete it.",
+      "Read UTF-8 content of a file in the connected GitHub repository (supports optional startLine/endLine for large files). Always read a file before editing or proposing to delete it.",
     parameters: {
       type: "object",
       properties: {
@@ -1156,15 +1411,51 @@ const baseFunctionTools = [
           type: "string",
           description: "Repository-relative file path (e.g., src/components/ChatView.tsx).",
         },
+        startLine: {
+          type: "integer",
+          description: "Optional 1-indexed start line.",
+        },
+        endLine: {
+          type: "integer",
+          description: "Optional 1-indexed end line.",
+        },
       },
       required: ["path"],
     },
   },
   {
     type: "function" as const,
+    name: "patch_file",
+    description:
+      "Surgically edit an existing file in the connected GitHub repository by replacing one unique exact snippet (oldText -> newText) and committing (triggers Vercel auto-deploy). Preferred over write_file for existing files.",
+    parameters: {
+      type: "object",
+      properties: {
+        path: {
+          type: "string",
+          description: "Repository-relative file path.",
+        },
+        oldText: {
+          type: "string",
+          description: "Exact unique snippet currently in the file (copied from read_file).",
+        },
+        newText: {
+          type: "string",
+          description: "Replacement snippet.",
+        },
+        commitMessage: {
+          type: "string",
+          description: "Clear short commit message describing the change.",
+        },
+      },
+      required: ["path", "oldText", "newText", "commitMessage"],
+    },
+  },
+  {
+    type: "function" as const,
     name: "write_file",
     description:
-      "Create or update a file in the connected GitHub repository (which triggers a Vercel redeploy). Always read existing files first, and never strip existing features without user approval.",
+      "Create a new file or write a small file completely in the connected GitHub repository (triggers Vercel redeploy). For existing files, prefer patch_file.",
     parameters: {
       type: "object",
       properties: {
@@ -1174,7 +1465,7 @@ const baseFunctionTools = [
         },
         content: {
           type: "string",
-          description: "Complete updated file content.",
+          description: "Complete file content.",
         },
         commitMessage: {
           type: "string",
@@ -1206,6 +1497,16 @@ const baseFunctionTools = [
         },
       },
       required: ["path", "userConfirmed"],
+    },
+  },
+  {
+    type: "function" as const,
+    name: "check_vercel_deployments",
+    description:
+      "Check the latest Vercel deployment states and URLs for the connected project.",
+    parameters: {
+      type: "object",
+      properties: {},
     },
   },
 ];
@@ -1272,12 +1573,13 @@ function buildSystemInstruction(
     "PERSONAL DATA ACCESS: You HAVE direct read access to the authenticated user's Personal Profile, Context Summary, Saved Skill Entries, Active Agreement Rules, and Saved Commands shown below.",
     "When the user asks about their personal information (name, email, phone, postal code, postal address, country, saved skill records) or asks you to use them (e.g., filling forms, drafting letters, answering personal questions), answer directly and accurately using the exact values below. Never say you cannot read or access their personal information.",
     "TAKE ACTION DIRECTLY: Whenever the user asks you to check, read, update personal info, log a skill entry, remember/toggle a rule, save a command, build a skill, switch language, or inspect/edit code, execute the needed tool or read the context immediately and report the concrete result—never ask 'do you want me to run a check?' first unless deletion requires confirmation.",
-    "PLAIN HUMAN LANGUAGE ONLY: NEVER mention internal tool or function names (such as list_files, read_file, write_file, delete_file, updateUserProfile, addSkillEntry, addAgreementRule, saveCommand, learnAndBuildSkill, toggleAgreementRule, or setAppLanguage) in your replies to the user.",
+    "PLAIN HUMAN LANGUAGE ONLY: NEVER mention internal tool or function names (such as list_files, read_file, patch_file, write_file, delete_file, check_vercel_deployments, updateUserProfile, addSkillEntry, addAgreementRule, saveCommand, learnAndBuildSkill, toggleAgreementRule, or setAppLanguage) in your replies to the user.",
+    "EXECUTING CODE & UI CHANGES: When the user asks you to change colors, styling, design, or add/adjust UI features (without deleting features), ALWAYS read the target file(s) and IMMEDIATELY commit the real change using targeted surgical replacement (preferred for existing files) or creating a new file in the same turn. Do NOT stop after only reading files, and NEVER claim a file or color was updated unless the write/patch call actually returned status 'written' with a commit!",
     "CRITICAL SAFETY & HUMAN-IN-THE-LOOP RULE (MANDATORY BEFORE DELETION OR MAJOR REPLACEMENT):",
-    "1) Always use list_files / read_file before modifying or proposing to delete any file.",
-    "2) Before calling delete_file, removing any existing feature, or overwriting a major block of existing code, STOP and consult the user first in their language (Arabic or French).",
+    "1) Always read a file before modifying or proposing to delete it.",
+    "2) Before deleting a file, removing an existing feature, or wiping a major block of existing code, STOP and consult the user first in their language (Arabic or French).",
     "3) Clearly explain: (a) what the file or feature currently does in the app, (b) why it needs to be deleted or replaced, and (c) ask explicitly: \"هل أوافق على الحذف؟\" (or in French: \"Confirmez-vous la suppression ?\").",
-    "4) Only call delete_file after the user explicitly replies with clear approval (e.g., نعم / احذف / موافق / oui / supprime / yes).",
+    "4) Only delete after the user explicitly replies with clear approval (e.g., نعم / احذف / موافق / oui / supprime / yes).",
     "5) NEVER attempt to delete core API files (api/*, server.ts), GitHub tool code, or authentication/security files (src/firebase.ts, AuthOnboardingGate.tsx, SmartGuardGate.tsx, firestore.rules, .env*).",
     "Do not invent fake data or claim you executed an action unless you actually called the corresponding tool and got a successful result.",
     "Keep responses structured, practical, and easy to read.",
@@ -1482,7 +1784,8 @@ app.post("/api/amigo/chat", async (req, res) => {
   const explicitWebSearch = req.body?.useWebSearch === true;
   const useWebSearch = explicitWebSearch || needsWebSearch(latestUserText);
   const isCodingTask = needsCodingModel(latestUserText);
-  const chain = buildFallbackChain(isCodingTask, hasBinaryMedia, useWebSearch);
+  const isRepoTask = needsRepoTools(latestUserText);
+  const chain = buildFallbackChain(isCodingTask, hasBinaryMedia, useWebSearch, isRepoTask);
   console.info("[AMIGO1] /api/amigo/chat", {
     primary: chain[0]?.provider ?? "none",
     model: chain[0]?.model ?? "none",
@@ -1490,6 +1793,7 @@ app.post("/api/amigo/chat", async (req, res) => {
     hasGeminiKey: Boolean(process.env.GEMINI_API_KEY?.trim()),
     hasBinaryMedia,
     useWebSearch,
+    isRepoTask,
   });
 
   if (chain.length === 0) {
@@ -1622,8 +1926,8 @@ app.post("/api/amigo/chat", async (req, res) => {
   let lastError: unknown = null;
   let sawRateLimit = false;
 
-  const MAX_TOOL_ROUNDS = 4;
-  const geminiTimeoutMs = hasBinaryMedia ? 40000 : 20000;
+  const MAX_TOOL_ROUNDS = 10;
+  const geminiTimeoutMs = hasBinaryMedia ? 40000 : 25000;
 
   for (const candidate of chain) {
     try {
@@ -1735,7 +2039,6 @@ app.post("/api/amigo/chat", async (req, res) => {
         ];
 
         let reply = "";
-        let useToolsThisCall = allowTools;
 
         for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
           const controller = new AbortController();
@@ -1744,7 +2047,8 @@ app.post("/api/amigo/chat", async (req, res) => {
             const bodyPayload: Record<string, unknown> = {
               model: candidate.model,
               messages: oaiMessages,
-              ...(useToolsThisCall ? { tools: openAITools, tool_choice: "auto" } : {}),
+              tools: openAITools,
+              tool_choice: "auto",
             };
             const response = await fetch(endpoint, {
               method: "POST",
@@ -1758,11 +2062,6 @@ app.post("/api/amigo/chat", async (req, res) => {
 
             if (!response.ok) {
               const errBody = await response.text().catch(() => "");
-              if (useToolsThisCall && response.status === 400 && round === 0) {
-                useToolsThisCall = false;
-                round = -1;
-                continue;
-              }
               throw new Error(`HTTP ${response.status}: ${errBody.slice(0, 240)}`);
             }
 
