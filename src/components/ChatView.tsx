@@ -8,6 +8,8 @@ import {
 import {
   ArrowUpRight,
   Bot,
+  Check,
+  Copy,
   Cpu,
   ExternalLink,
   FileText,
@@ -93,11 +95,13 @@ export function ChatView({
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
   const cancelRecordingFlagRef = useRef(false);
 
   useEffect(() => {
@@ -132,8 +136,50 @@ export function ChatView({
         }
       }
       stopRecordingTimerAndStream();
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
     };
   }, []);
+
+  const handleCopyMessage = async (msg: ChatMessage) => {
+    const content = msg.text.trim();
+    if (!content) return;
+    let ok = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(content);
+        ok = true;
+      }
+    } catch {
+      ok = false;
+    }
+    if (!ok) {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = content;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+      } catch {
+        ok = false;
+      }
+    }
+    if (ok) {
+      setCopiedMessageId(msg.id);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedMessageId((curr) => (curr === msg.id ? null : curr));
+      }, 1800);
+    }
+  };
 
   const canSend =
     (input.trim().length > 0 || stagedAttachments.length > 0) &&
@@ -379,8 +425,8 @@ export function ChatView({
                         : "bg-white text-slate-900 border border-slate-200"
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-4 text-[11px] opacity-75">
-                    <span className="font-medium flex items-center gap-1.5 min-w-0">
+                  <div className="flex items-center justify-between gap-3 text-[11px]">
+                    <span className="font-medium flex items-center gap-1.5 min-w-0 opacity-75">
                       {!isUser && <Bot className="w-3.5 h-3.5 shrink-0" />}
                       <span className="truncate">
                         {isUser ? "—" : copy.brand}
@@ -394,9 +440,45 @@ export function ChatView({
                         </span>
                       )}
                     </span>
-                    <span className="font-mono tabular-nums shrink-0">
-                      {msg.timestamp}
-                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {msg.text.trim().length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyMessage(msg)}
+                          aria-label={
+                            copiedMessageId === msg.id
+                              ? copy.copiedMessage
+                              : copy.copyMessage
+                          }
+                          title={
+                            copiedMessageId === msg.id
+                              ? copy.copiedMessage
+                              : copy.copyMessage
+                          }
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-medium transition-colors ${
+                            isUser
+                              ? "text-blue-100 hover:text-white hover:bg-white/15"
+                              : copiedMessageId === msg.id
+                                ? "text-emerald-700 bg-emerald-50"
+                                : "text-slate-500 hover:text-slate-800 hover:bg-slate-100"
+                          }`}
+                        >
+                          {copiedMessageId === msg.id ? (
+                            <Check className="w-3 h-3 shrink-0" />
+                          ) : (
+                            <Copy className="w-3 h-3 shrink-0" />
+                          )}
+                          <span>
+                            {copiedMessageId === msg.id
+                              ? copy.copiedMessage
+                              : copy.copyMessage}
+                          </span>
+                        </button>
+                      )}
+                      <span className="font-mono tabular-nums opacity-75">
+                        {msg.timestamp}
+                      </span>
+                    </div>
                   </div>
 
                   {msg.attachments && msg.attachments.length > 0 && (

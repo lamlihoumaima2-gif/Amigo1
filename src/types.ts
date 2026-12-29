@@ -220,6 +220,8 @@ export interface AppCopy {
   chatThinking: string;
   sourcesLabel: string;
   openAction: string;
+  copyMessage: string;
+  copiedMessage: string;
   attachFileBtn: string;
   recordVoiceBtn: string;
   stopRecordingBtn: string;
@@ -306,6 +308,8 @@ export const COPY: Record<AppLang, AppCopy> = {
     chatThinking: "جارٍ التفكير...",
     sourcesLabel: "المصادر",
     openAction: "عرض",
+    copyMessage: "نسخ",
+    copiedMessage: "تم النسخ",
     attachFileBtn: "ملف أو صورة",
     recordVoiceBtn: "تسجيل صوتي",
     stopRecordingBtn: "إيقاف وحفظ",
@@ -396,6 +400,8 @@ export const COPY: Record<AppLang, AppCopy> = {
     chatThinking: "Réflexion en cours...",
     sourcesLabel: "Sources",
     openAction: "Ouvrir",
+    copyMessage: "Copier",
+    copiedMessage: "Copié",
     attachFileBtn: "Fichier / Image",
     recordVoiceBtn: "Message vocal",
     stopRecordingBtn: "Terminer",
