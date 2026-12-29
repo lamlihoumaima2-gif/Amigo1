@@ -1431,10 +1431,10 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
               rel="noopener noreferrer"
               aria-label={emailTooltip}
               title={emailTooltip}
-              className="inline-flex items-center justify-center gap-1 px-2 py-1 text-[11px] sm:text-xs font-medium text-blue-50 hover:text-white bg-white/10 hover:bg-white/20 border border-white/20 rounded-lg transition-colors min-h-[30px] whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-white bg-blue-800/80 hover:bg-blue-800 border border-blue-400/30 rounded-lg shadow-sm transition-colors min-h-[30px] whitespace-nowrap shrink-0"
             >
-              <Mail className="w-3.5 h-3.5 shrink-0" />
-              <span>{copy.openEmailShort}</span>
+              <Mail className="w-3.5 h-3.5 text-blue-200 shrink-0" />
+              <span className="font-semibold">{accountProfile.email || 'elbyadi@hotmail.com'}</span>
             </a>
           </div>
           <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
