@@ -30,6 +30,21 @@ export interface SavedCommand {
   date: string;
 }
 
+export interface SavedChatRecord {
+  id: string;
+  title: string;
+  date: string;
+  messageCount: number;
+  messages: ChatMessage[];
+}
+
+export interface SavedChatSummary {
+  id: string;
+  title: string;
+  summary: string;
+  date: string;
+}
+
 export interface LearnedSkill {
   id: string;
   skillName: string;
@@ -244,6 +259,27 @@ export interface ChatMessageAttachment {
   textPreview?: string;
 }
 
+export type BrainSelectionMode = "auto" | "manual";
+
+export interface AvailableBrainOption {
+  id: string;
+  provider: "Gemini" | "Groq";
+  model: string;
+  modelLabel: string;
+  accountLabel: string;
+  speedTagAr: string;
+  speedTagFr: string;
+  available: boolean;
+  supportsMedia: boolean;
+  supportsWebSearch: boolean;
+}
+
+export interface BrainPreference {
+  mode: BrainSelectionMode;
+  provider?: "Gemini" | "Groq";
+  model?: string;
+}
+
 export interface ChatMessage {
   id: string;
   sender: "user" | "ai";
@@ -257,6 +293,7 @@ export interface ChatMessage {
   modelLabel?: string;
   accountLabel?: string;
   maskedKey?: string | null;
+  routingMode?: BrainSelectionMode;
   isError?: boolean;
 }
 
@@ -283,6 +320,7 @@ export interface ActiveBrainState {
   modelLabel: string;
   accountLabel: string;
   maskedKey: string | null;
+  routingMode?: BrainSelectionMode;
 }
 
 export interface SystemKeysStatus {
@@ -290,6 +328,7 @@ export interface SystemKeysStatus {
   missingKeys: string[];
   configuredKeys: string[];
   providers: ProviderKeyInfo[];
+  availableBrains?: AvailableBrainOption[];
   githubReady: boolean;
   vercelReady: boolean;
   activeDefault: ActiveBrainState | null;
@@ -344,6 +383,7 @@ export interface AppCopy {
   removeAttachment: string;
   voiceClipLabel: string;
   webSearchBtn: string;
+  chatParamsBtn: string;
   attachmentTooLarge: string;
   attachmentUnsupported: string;
   attachmentLimitReached: string;
@@ -456,6 +496,7 @@ export const COPY: Record<AppLang, AppCopy> = {
     removeAttachment: "إزالة المرفق",
     voiceClipLabel: "رسالة صوتية",
     webSearchBtn: "بحث الويب",
+    chatParamsBtn: "براميتر المحادثة",
     attachmentTooLarge: "حجم الملف كبير جداً (الحد الأقصى 2.8 ميجابايت للمرفق).",
     attachmentUnsupported: "نوع الملف غير مدعوم. يمكنك إرسال الصور، الصوت، PDF أو الملفات النصية.",
     attachmentLimitReached: "يمكن إرفاق 3 ملفات كحد أقصى في الرسالة الواحدة.",
@@ -572,6 +613,7 @@ export const COPY: Record<AppLang, AppCopy> = {
     removeAttachment: "Retirer",
     voiceClipLabel: "Message vocal",
     webSearchBtn: "Recherche web",
+    chatParamsBtn: "Paramètres du chat",
     attachmentTooLarge: "Fichier trop volumineux (max 2,8 Mo par pièce jointe).",
     attachmentUnsupported: "Format non pris en charge (images, audio, PDF ou fichiers texte).",
     attachmentLimitReached: "Maximum 3 pièces jointes par message.",

@@ -3,6 +3,8 @@ import type {
   AgreementRule,
   AppLang,
   AppTab,
+  BrainPreference,
+  BrainSelectionMode,
   ChatAttachmentPayload,
   ConnectedLink,
   ConnectedLinkKind,
@@ -60,6 +62,7 @@ export interface AgentResult {
   missingKeys?: string[];
   modelProvider?: string;
   modelUsed?: string;
+  routingMode?: BrainSelectionMode;
   isError?: boolean;
 }
 
@@ -98,7 +101,8 @@ export async function askAmigoAgent(
   agreementRules: AgreementRule[],
   useWebSearch = false,
   userProfile?: AgentUserProfileContext,
-  connectedLinks: ConnectedLink[] = []
+  connectedLinks: ConnectedLink[] = [],
+  brainPreference?: BrainPreference
 ): Promise<AgentResult> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 95000);
@@ -112,6 +116,7 @@ export async function askAmigoAgent(
         useWebSearch,
         contextSummary,
         userProfile,
+        ...(brainPreference ? { brainPreference } : {}),
         messages: messages.map((m) => ({
           sender: m.sender,
           text: m.text,
@@ -152,6 +157,7 @@ export async function askAmigoAgent(
       missingKeys?: string[];
       modelProvider?: string;
       modelUsed?: string;
+      routingMode?: BrainSelectionMode;
       error?: string;
     };
 
@@ -268,6 +274,7 @@ export async function askAmigoAgent(
       missingKeys,
       modelProvider: provider,
       modelUsed: model,
+      routingMode: data.routingMode === "manual" ? "manual" : "auto",
     };
   } catch (err) {
     const isAbort =
@@ -331,6 +338,54 @@ export async function planSkillWithAmigo(
         lang === "fr"
           ? "Erreur réseau lors de l'analyse."
           : "حدث خطأ في الشبكة أثناء التحليل.",
+    };
+  }
+}
+
+export async function summarizeConversation(
+  messages: Array<{ sender: "user" | "ai"; text: string }>,
+  lang: AppLang
+): Promise<{
+  title: string;
+  summary: string;
+  error?: string;
+}> {
+  try {
+    const response = await fetch("/api/amigo/summarize", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messages, lang }),
+    });
+    const data = (await response.json().catch(() => ({}))) as {
+      title?: string;
+      summary?: string;
+      error?: string;
+    };
+    if (!response.ok || !data.summary) {
+      return {
+        title: "",
+        summary: "",
+        error:
+          data.error ||
+          (lang === "fr"
+            ? "Impossible de résumer cette conversation."
+            : "تعذّر تلخيص المحادثة حالياً."),
+      };
+    }
+    return {
+      title:
+        data.title ||
+        (lang === "fr" ? "Résumé de discussion" : "تلخيص المحادثة"),
+      summary: data.summary,
+    };
+  } catch {
+    return {
+      title: "",
+      summary: "",
+      error:
+        lang === "fr"
+          ? "Erreur réseau lors du résumé."
+          : "حدث خطأ في الشبكة أثناء التلخيص.",
     };
   }
 }

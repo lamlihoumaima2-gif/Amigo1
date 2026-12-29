@@ -7,7 +7,8 @@ createRoot(document.getElementById('root')!).render(<App />);
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     void navigator.serviceWorker
-      .register('/sw.js', { scope: '/' })
+      .register('/sw.js', { scope: '/', updateViaCache: 'none' })
+      .then((reg) => reg.update().catch(() => {}))
       .catch(() => {
         // Registration can fail in restricted frames or HTTP origins; ignore silently
       });

@@ -4,6 +4,7 @@ import type {
   ActiveBrainState,
   AppCopy,
   AppLang,
+  BrainPreference,
   SystemKeysStatus,
 } from "../types";
 import type { AppThemeConfig, ThemeAccentId } from "../utils/appTheme";
@@ -36,6 +37,8 @@ interface SettingsModalProps {
   activeBrain: ActiveBrainState | null;
   keysStatus: SystemKeysStatus | null;
   keysStatusLoading: boolean;
+  brainPreference: BrainPreference;
+  onChangeBrainPreference: (next: BrainPreference) => void;
   onRefreshKeysStatus: () => void;
   onSignOut: () => void;
   onClose: () => void;
@@ -54,6 +57,8 @@ export function SettingsModal({
   activeBrain,
   keysStatus,
   keysStatusLoading,
+  brainPreference,
+  onChangeBrainPreference,
   onRefreshKeysStatus,
   onSignOut,
   onClose,
@@ -102,6 +107,8 @@ export function SettingsModal({
           activeBrain={activeBrain}
           status={keysStatus}
           loading={keysStatusLoading}
+          brainPreference={brainPreference}
+          onChangeBrainPreference={onChangeBrainPreference}
           onRefresh={onRefreshKeysStatus}
         />
 

@@ -13,6 +13,8 @@ import {
 import { AccountProfileModal } from "./components/AccountProfileCard";
 import { AgreementRulesView } from "./components/AgreementRulesView";
 import { AuthOnboardingGate } from "./components/AuthOnboardingGate";
+import { BrainPickerModal } from "./components/BrainPickerModal";
+import { ChatParamsModal } from "./components/ChatParamsModal";
 import { ChatView } from "./components/ChatView";
 import { CommandsView } from "./components/CommandsView";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -31,7 +33,11 @@ import {
   signOutUser,
   updateConnectedLinkInFirestore,
 } from "./firebase";
-import { askAmigoAgent, fetchSystemKeysStatus } from "./services/amigoAgent";
+import {
+  askAmigoAgent,
+  fetchSystemKeysStatus,
+  summarizeConversation,
+} from "./services/amigoAgent";
 import {
   COPY,
   type ActiveBrainState,
@@ -39,11 +45,14 @@ import {
   type AgreementRule,
   type AppLang,
   type AppTab,
+  type BrainPreference,
   type ChatMessage,
   type ConnectedLink,
   type ConnectedLinkKind,
   type ExecutedAction,
   type LearnedSkill,
+  type SavedChatRecord,
+  type SavedChatSummary,
   type SavedCommand,
   type SkillEntry,
   type SystemKeysStatus,
@@ -115,6 +124,7 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<AppTab>("chat");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [brainPickerOpen, setBrainPickerOpen] = useState(false);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [profileExistsInCloud, setProfileExistsInCloud] = useState(false);
@@ -127,6 +137,18 @@ export default function App() {
   const [keysStatus, setKeysStatus] = useState<SystemKeysStatus | null>(null);
   const [keysStatusLoading, setKeysStatusLoading] = useState(false);
   const [activeBrain, setActiveBrain] = useState<ActiveBrainState | null>(null);
+  const [brainPreference, setBrainPreference] = useState<BrainPreference>(() => {
+    const saved = readStorage<BrainPreference>("amigo_brain_preference", {
+      mode: "auto",
+    });
+    return saved?.mode === "manual" && saved.model
+      ? {
+          mode: "manual",
+          provider: saved.provider === "Groq" ? "Groq" : "Gemini",
+          model: saved.model,
+        }
+      : { mode: "auto" };
+  });
   const [profileSavedNotice, setProfileSavedNotice] = useState(false);
 
   const [agreementRules, setAgreementRules] = useState<AgreementRule[]>(() =>
@@ -155,6 +177,16 @@ export default function App() {
     const initialLang = localStorage.getItem("amigo_lang") === "fr" ? "fr" : "ar";
     return [makeWelcomeMessage(initialLang)];
   });
+
+  const [chatParamsOpen, setChatParamsOpen] = useState(false);
+  const [savedChats, setSavedChats] = useState<SavedChatRecord[]>(() =>
+    readStorage<SavedChatRecord[]>("amigo_saved_chats", [])
+  );
+  const [savedSummaries, setSavedSummaries] = useState<SavedChatSummary[]>(() =>
+    readStorage<SavedChatSummary[]>("amigo_saved_summaries", [])
+  );
+  const [summarizingChat, setSummarizingChat] = useState(false);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
 
   const copy = COPY[lang];
 
@@ -201,6 +233,25 @@ export default function App() {
 
   useEffect(() => {
     try {
+      localStorage.setItem("amigo_saved_chats", JSON.stringify(savedChats));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [savedChats]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        "amigo_saved_summaries",
+        JSON.stringify(savedSummaries)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [savedSummaries]);
+
+  useEffect(() => {
+    try {
       const serializable = messages.slice(-50).map((m) =>
         m.attachments && m.attachments.length > 0
           ? {
@@ -225,28 +276,82 @@ export default function App() {
     return () => window.removeEventListener(OPEN_PROFILE_EVENT, onOpenProfile);
   }, []);
 
+  useEffect(() => {
+    localStorage.setItem(
+      "amigo_brain_preference",
+      JSON.stringify(brainPreference)
+    );
+  }, [brainPreference]);
+
+  const handleChangeBrainPreference = useCallback(
+    (next: BrainPreference) => {
+      setBrainPreference(next);
+      if (next.mode === "manual" && next.model) {
+        const matched = keysStatus?.availableBrains?.find(
+          (b) =>
+            b.model === next.model &&
+            (!next.provider || b.provider === next.provider)
+        );
+        if (matched) {
+          setActiveBrain({
+            provider: matched.provider,
+            model: matched.model,
+            modelLabel: matched.modelLabel,
+            accountLabel: matched.accountLabel,
+            maskedKey: null,
+            routingMode: "manual",
+          });
+        }
+      } else if (next.mode === "auto" && keysStatus?.activeDefault) {
+        setActiveBrain({
+          ...keysStatus.activeDefault,
+          routingMode: "auto",
+        });
+      }
+    },
+    [keysStatus]
+  );
+
   const refreshKeysStatus = useCallback(async () => {
     setKeysStatusLoading(true);
     try {
       const next = await fetchSystemKeysStatus();
       if (next) {
         setKeysStatus(next);
-        setActiveBrain((curr) => curr ?? next.activeDefault ?? null);
+        setActiveBrain((curr) => {
+          if (curr) return curr;
+          if (brainPreference.mode === "manual" && brainPreference.model) {
+            const matched = next.availableBrains?.find(
+              (b) => b.available && b.model === brainPreference.model
+            );
+            if (matched) {
+              return {
+                provider: matched.provider,
+                model: matched.model,
+                modelLabel: matched.modelLabel,
+                accountLabel: matched.accountLabel,
+                maskedKey: null,
+                routingMode: "manual",
+              };
+            }
+          }
+          return next.activeDefault ?? null;
+        });
       }
     } finally {
       setKeysStatusLoading(false);
     }
-  }, []);
+  }, [brainPreference]);
 
   useEffect(() => {
     void refreshKeysStatus();
   }, [refreshKeysStatus]);
 
   useEffect(() => {
-    if (settingsOpen) {
+    if (settingsOpen || brainPickerOpen) {
       void refreshKeysStatus();
     }
-  }, [settingsOpen, refreshKeysStatus]);
+  }, [settingsOpen, brainPickerOpen, refreshKeysStatus]);
 
   const handleProfileReady = useCallback(
     (profile: AccountProfile, user: FirebaseUser, existsInCloud: boolean) => {
@@ -623,6 +728,83 @@ export default function App() {
     setMessages([makeWelcomeMessage(lang)]);
   };
 
+  const handleSaveChat = (title: string) => {
+    const serializable = messages.map((m) =>
+      m.attachments && m.attachments.length > 0
+        ? {
+            ...m,
+            attachments: m.attachments.map((att) =>
+              att.previewUrl?.startsWith("blob:")
+                ? { ...att, previewUrl: undefined }
+                : att
+            ),
+          }
+        : m
+    );
+    const record: SavedChatRecord = {
+      id: `chat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title: title.trim() || (lang === "fr" ? "Discussion AMIGO1" : "محادثة AMIGO1"),
+      date: formatDate(lang),
+      messageCount: serializable.length,
+      messages: serializable,
+    };
+    setSavedChats((prev) => [record, ...prev.slice(0, 29)]);
+  };
+
+  const handleClearWithSaveCommand = (commandName: string, commandPrompt: string) => {
+    addCommand(
+      commandName,
+      commandPrompt,
+      lang === "fr" ? "Sauvegardé avant effacement" : "حُفظ قبل مسح المحادثة"
+    );
+    setMessages([makeWelcomeMessage(lang)]);
+  };
+
+  const handleSummarizeAndSave = async (): Promise<SavedChatSummary | null> => {
+    setSummarizingChat(true);
+    setSummaryError(null);
+    try {
+      const payload = messages
+        .filter((m) => m.text.trim().length > 0)
+        .map((m) => ({ sender: m.sender, text: m.text }));
+      const result = await summarizeConversation(payload, lang);
+      if (result.error || !result.summary) {
+        setSummaryError(
+          result.error ||
+            (lang === "fr"
+              ? "Impossible de résumer la discussion."
+              : "تعذّر تلخيص المحادثة حالياً.")
+        );
+        return null;
+      }
+      const item: SavedChatSummary = {
+        id: `sum-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title: result.title,
+        summary: result.summary,
+        date: formatDate(lang),
+      };
+      setSavedSummaries((prev) => [item, ...prev.slice(0, 49)]);
+      return item;
+    } finally {
+      setSummarizingChat(false);
+    }
+  };
+
+  const handleRestoreChat = (record: SavedChatRecord) => {
+    if (Array.isArray(record.messages) && record.messages.length > 0) {
+      setMessages(record.messages);
+      setActiveTab("chat");
+    }
+  };
+
+  const handleDeleteSavedChat = (id: string) => {
+    setSavedChats((prev) => prev.filter((c) => c.id !== id));
+  };
+
+  const handleDeleteSummary = (id: string) => {
+    setSavedSummaries((prev) => prev.filter((s) => s.id !== id));
+  };
+
   const handleExportBackup = () => {
     const payload = {
       exportedAt: new Date().toISOString(),
@@ -631,6 +813,8 @@ export default function App() {
       skills,
       skillEntries,
       connectedLinks,
+      savedChats,
+      savedSummaries,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
       type: "application/json",
@@ -912,7 +1096,8 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
         agreementRules,
         useWebSearch,
         buildUserProfileContext(),
-        connectedLinks
+        connectedLinks,
+        brainPreference
       );
 
       if (result.provider && result.model) {
@@ -922,6 +1107,7 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
           modelLabel: result.modelLabel || result.provider,
           accountLabel: result.accountLabel || result.provider,
           maskedKey: result.maskedKey ?? null,
+          routingMode: result.routingMode,
         });
       }
 
@@ -953,6 +1139,7 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
         modelLabel: result.modelLabel,
         accountLabel: result.accountLabel,
         maskedKey: result.maskedKey,
+        routingMode: result.routingMode,
         isError: result.isError,
       };
 
@@ -1209,19 +1396,25 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
           )}
           {activeTab === "chat" && (
             <ChatView
+              lang={lang}
               messages={messages}
               input={input}
               loading={loading}
               copy={copy}
               useWebSearch={useWebSearch}
               activeBrain={activeBrain ?? keysStatus?.activeDefault ?? null}
+              brainPreference={brainPreference}
               configuredKeysCount={
                 keysStatus
                   ? keysStatus.items.length - keysStatus.missingKeys.length
                   : undefined
               }
               totalKeysCount={keysStatus ? keysStatus.items.length : undefined}
-              onOpenSettings={() => setSettingsOpen(true)}
+              onOpenBrainPicker={() => setBrainPickerOpen(true)}
+              onOpenChatParams={() => {
+                setSummaryError(null);
+                setChatParamsOpen(true);
+              }}
               onToggleWebSearch={() => setUseWebSearch((prev) => !prev)}
               onInputChange={setInput}
               onSend={handleSend}
@@ -1306,6 +1499,36 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
           })}
         </nav>
 
+        <ChatParamsModal
+          open={chatParamsOpen}
+          lang={lang}
+          messages={messages}
+          savedChats={savedChats}
+          savedSummaries={savedSummaries}
+          summarizing={summarizingChat}
+          summaryError={summaryError}
+          onSaveChat={handleSaveChat}
+          onClearWithSaveCommand={handleClearWithSaveCommand}
+          onSummarizeAndSave={handleSummarizeAndSave}
+          onRestoreChat={handleRestoreChat}
+          onDeleteSavedChat={handleDeleteSavedChat}
+          onDeleteSummary={handleDeleteSummary}
+          onClose={() => setChatParamsOpen(false)}
+        />
+
+        <BrainPickerModal
+          open={brainPickerOpen}
+          lang={lang}
+          activeBrain={activeBrain ?? keysStatus?.activeDefault ?? null}
+          status={keysStatus}
+          loading={keysStatusLoading}
+          preference={brainPreference}
+          onChangePreference={handleChangeBrainPreference}
+          onRefresh={() => void refreshKeysStatus()}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onClose={() => setBrainPickerOpen(false)}
+        />
+
         <SettingsModal
           open={settingsOpen}
           lang={lang}
@@ -1316,6 +1539,8 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
           activeBrain={activeBrain}
           keysStatus={keysStatus}
           keysStatusLoading={keysStatusLoading}
+          brainPreference={brainPreference}
+          onChangeBrainPreference={handleChangeBrainPreference}
           onRefreshKeysStatus={() => void refreshKeysStatus()}
           onSignOut={handleSignOut}
           onClose={() => setSettingsOpen(false)}

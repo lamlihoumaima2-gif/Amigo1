@@ -63,57 +63,182 @@ function needsRepoTools(text: string): boolean {
   );
 }
 
+type BrainPreferenceInput = {
+  mode?: string;
+  provider?: string;
+  model?: string;
+};
+
+type AvailableBrainItem = {
+  id: string;
+  provider: ProviderName;
+  model: string;
+  modelLabel: string;
+  accountLabel: string;
+  speedTagAr: string;
+  speedTagFr: string;
+  available: boolean;
+  supportsMedia: boolean;
+  supportsWebSearch: boolean;
+};
+
+function getAvailableBrains(): AvailableBrainItem[] {
+  const hasGemini = Boolean(process.env.GEMINI_API_KEY?.trim());
+  const hasGroq = Boolean(process.env.GROQ_API_KEY?.trim());
+  return [
+    {
+      id: "Gemini:gemini-flash-lite-latest",
+      provider: "Gemini",
+      model: "gemini-flash-lite-latest",
+      modelLabel: formatModelLabel("gemini-flash-lite-latest"),
+      accountLabel: getProviderAccountLabel("Gemini"),
+      speedTagAr: "فلاش 1 · فائق السرعة (أقل من 1ث) · صور وصوت وأدوات وبحث",
+      speedTagFr: "Flash 1 · Ultra rapide (<1s) · Média, outils & web",
+      available: hasGemini,
+      supportsMedia: true,
+      supportsWebSearch: true,
+    },
+    {
+      id: "Gemini:gemini-3.5-flash-lite",
+      provider: "Gemini",
+      model: "gemini-3.5-flash-lite",
+      modelLabel: formatModelLabel("gemini-3.5-flash-lite"),
+      accountLabel: getProviderAccountLabel("Gemini"),
+      speedTagAr: "فلاش 2 · خفيف وسريع (3.5 Lite) · صور وصوت وأدوات",
+      speedTagFr: "Flash 2 · Léger & rapide (3.5 Lite) · Média & outils",
+      available: hasGemini,
+      supportsMedia: true,
+      supportsWebSearch: true,
+    },
+    {
+      id: "Gemini:gemini-flash-latest",
+      provider: "Gemini",
+      model: "gemini-flash-latest",
+      modelLabel: formatModelLabel("gemini-flash-latest"),
+      accountLabel: getProviderAccountLabel("Gemini"),
+      speedTagAr: "فلاش 3 · متوازن وأقوى للمهام المتوسطة",
+      speedTagFr: "Flash 3 · Équilibré & plus complet",
+      available: hasGemini,
+      supportsMedia: true,
+      supportsWebSearch: true,
+    },
+    {
+      id: "Groq:llama-3.3-70b-versatile",
+      provider: "Groq",
+      model: "llama-3.3-70b-versatile",
+      modelLabel: formatModelLabel("llama-3.3-70b-versatile"),
+      accountLabel: getProviderAccountLabel("Groq"),
+      speedTagAr: "سريع وذكي · محادثة وأدوات نصية",
+      speedTagFr: "Rapide & précis · Texte & outils",
+      available: hasGroq,
+      supportsMedia: false,
+      supportsWebSearch: false,
+    },
+    {
+      id: "Groq:llama-3.1-8b-instant",
+      provider: "Groq",
+      model: "llama-3.1-8b-instant",
+      modelLabel: formatModelLabel("llama-3.1-8b-instant"),
+      accountLabel: getProviderAccountLabel("Groq"),
+      speedTagAr: "استجابة فورية خفيفة جداً للمهام السريعة",
+      speedTagFr: "Instantané & ultra-léger · Tâches rapides",
+      available: hasGroq,
+      supportsMedia: false,
+      supportsWebSearch: false,
+    },
+    {
+      id: "Gemini:gemini-4-hydrogen",
+      provider: "Gemini",
+      model: "gemini-4-hydrogen",
+      modelLabel: formatModelLabel("gemini-4-hydrogen"),
+      accountLabel: getProviderAccountLabel("Gemini"),
+      speedTagAr: "سريع ومتوازن (Gemini 4 Hydrogen) · صور وصوت وأدوات",
+      speedTagFr: "Rapide & équilibré (Gemini 4 Hydrogen) · Média & outils",
+      available: hasGemini,
+      supportsMedia: true,
+      supportsWebSearch: true,
+    },
+    {
+      id: "Gemini:gemini-helium",
+      provider: "Gemini",
+      model: "gemini-helium",
+      modelLabel: formatModelLabel("gemini-helium"),
+      accountLabel: getProviderAccountLabel("Gemini"),
+      speedTagAr: "تحليل عميق للمسائل المعقدة والبرمجة",
+      speedTagFr: "Raisonnement avancé & code complexe",
+      available: hasGemini,
+      supportsMedia: true,
+      supportsWebSearch: true,
+    },
+  ];
+}
+
 function buildFallbackChain(
   _isCoding: boolean,
   hasBinaryMedia = false,
   useWebSearch = false,
-  isRepoTask = false
-): RouterCandidate[] {
+  isRepoTask = false,
+  brainPreference?: BrainPreferenceInput
+): { chain: RouterCandidate[]; usedManual: boolean } {
   const hasGemini = Boolean(process.env.GEMINI_API_KEY?.trim());
   const hasGroq = Boolean(process.env.GROQ_API_KEY?.trim());
 
+  const autoChain: RouterCandidate[] = [];
+
   if (hasBinaryMedia) {
-    return hasGemini
-      ? [
-          { provider: "Gemini", model: "gemini-flash-lite-latest" },
-          { provider: "Gemini", model: "gemini-helium" },
-        ]
-      : [];
-  }
-
-  const chain: RouterCandidate[] = [];
-
-  if (useWebSearch) {
     if (hasGemini) {
-      chain.push({ provider: "Gemini", model: "gemini-flash-lite-latest" });
-      chain.push({ provider: "Gemini", model: "gemini-helium" });
+      autoChain.push({ provider: "Gemini", model: "gemini-flash-lite-latest" });
+      autoChain.push({ provider: "Gemini", model: "gemini-helium" });
+    }
+  } else if (useWebSearch) {
+    if (hasGemini) {
+      autoChain.push({ provider: "Gemini", model: "gemini-flash-lite-latest" });
+      autoChain.push({ provider: "Gemini", model: "gemini-helium" });
     }
     if (hasGroq) {
-      chain.push({ provider: "Groq", model: "llama-3.3-70b-versatile" });
+      autoChain.push({ provider: "Groq", model: "llama-3.3-70b-versatile" });
     }
-    return chain;
-  }
-
-  // Multi-step GitHub/Vercel repository edits run in 2-5s on gemini-flash-lite-latest with Groq/helium fallback
-  if (isRepoTask && hasGemini) {
-    chain.push({ provider: "Gemini", model: "gemini-flash-lite-latest" });
+  } else if (isRepoTask && hasGemini) {
+    // Multi-step GitHub/Vercel repository edits run in 2-5s on gemini-flash-lite-latest with Groq/helium fallback
+    autoChain.push({ provider: "Gemini", model: "gemini-flash-lite-latest" });
     if (hasGroq) {
-      chain.push({ provider: "Groq", model: "llama-3.3-70b-versatile" });
+      autoChain.push({ provider: "Groq", model: "llama-3.3-70b-versatile" });
     }
-    chain.push({ provider: "Gemini", model: "gemini-helium" });
-    return chain;
+    autoChain.push({ provider: "Gemini", model: "gemini-helium" });
+  } else {
+    // Primary: Gemini Flash-Lite (0.8-2s, full media/tools/search) with Groq & Gemini Helium fallback
+    if (hasGemini) {
+      autoChain.push({ provider: "Gemini", model: "gemini-flash-lite-latest" });
+    }
+    if (hasGroq) {
+      autoChain.push({ provider: "Groq", model: "llama-3.3-70b-versatile" });
+    }
+    if (hasGemini) {
+      autoChain.push({ provider: "Gemini", model: "gemini-helium" });
+    }
   }
 
-  // Primary: Groq (llama-3.3-70b-versatile) when configured, with Gemini immediate fallback
-  if (hasGroq) {
-    chain.push({ provider: "Groq", model: "llama-3.3-70b-versatile" });
-  }
-  if (hasGemini) {
-    chain.push({ provider: "Gemini", model: "gemini-flash-lite-latest" });
-    chain.push({ provider: "Gemini", model: "gemini-helium" });
+  let usedManual = false;
+  if (brainPreference?.mode === "manual" && brainPreference.model) {
+    const match = getAvailableBrains().find(
+      (b) =>
+        b.available &&
+        b.model === brainPreference.model &&
+        (!brainPreference.provider || b.provider === brainPreference.provider)
+    );
+    if (match && !(hasBinaryMedia && !match.supportsMedia)) {
+      usedManual = true;
+      const merged: RouterCandidate[] = [
+        { provider: match.provider, model: match.model },
+        ...autoChain.filter(
+          (c) => !(c.provider === match.provider && c.model === match.model)
+        ),
+      ];
+      return { chain: merged, usedManual };
+    }
   }
 
-  return chain;
+  return { chain: autoChain, usedManual };
 }
 
 const TRACKED_ENV_VARS: Array<{
@@ -157,8 +282,12 @@ function formatModelLabel(model: string): string {
       return "Gemini Flash";
     case "gemini-helium":
       return "Gemini Helium";
+    case "gemini-4-hydrogen":
+      return "Gemini 4 Hydrogen";
     case "llama-3.3-70b-versatile":
       return "Groq Llama-3.3-70B";
+    case "llama-3.1-8b-instant":
+      return "Groq Llama-3.1-8B Instant";
     default:
       return model;
   }
@@ -211,7 +340,7 @@ function getSystemKeysStatus() {
     },
   ];
 
-  const defaultChain = buildFallbackChain(false);
+  const { chain: defaultChain } = buildFallbackChain(false);
   const first = defaultChain[0] ?? null;
   const activeDefault = first
     ? {
@@ -220,6 +349,7 @@ function getSystemKeysStatus() {
         modelLabel: formatModelLabel(first.model),
         accountLabel: getProviderAccountLabel(first.provider),
         maskedKey: getProviderMaskedKey(first.provider),
+        routingMode: "auto" as const,
       }
     : null;
 
@@ -228,6 +358,7 @@ function getSystemKeysStatus() {
     missingKeys,
     configuredKeys,
     providers,
+    availableBrains: getAvailableBrains(),
     githubReady: Boolean(
       process.env.GITHUB_TOKEN?.trim() && process.env.GITHUB_REPO?.trim()
     ),
@@ -524,6 +655,271 @@ function isBlockedWritePath(filePath: string): boolean {
 
 function encodeRepoPath(filePath: string): string {
   return filePath.split("/").map(encodeURIComponent).join("/");
+}
+
+const MAX_READ_FILE_CHARS = 95000;
+const MAX_WRITE_FILE_CHARS = 150000;
+
+type PatchResult =
+  | {
+      ok: true;
+      updatedText: string;
+      matchMode: "exact" | "whitespace_normalized" | "flexible_whitespace";
+      matchedStartLine: number;
+      matchedEndLine: number;
+    }
+  | {
+      ok: false;
+      reason: "not_found" | "multiple";
+      message: string;
+      candidates?: Array<{ line: number; snippet: string }>;
+    };
+
+function lineOffsetToLineNumber(text: string, charIndex: number): number {
+  let line = 1;
+  for (let i = 0; i < charIndex && i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) line++;
+  }
+  return line;
+}
+
+function getLineIndent(line: string): string {
+  const match = line.match(/^[\t ]*/);
+  return match ? match[0] : "";
+}
+
+function findNearbyCandidates(
+  allLines: string[],
+  oldLines: string[],
+  searchStartIdx: number,
+  searchEndIdx: number
+): Array<{ line: number; snippet: string }> {
+  const anchorCandidates = oldLines
+    .map((l) => l.trim().replace(/\s+/g, " "))
+    .filter((l) => l.length >= 6)
+    .sort((a, b) => b.length - a.length)
+    .slice(0, 6);
+  if (anchorCandidates.length === 0) return [];
+  const results: Array<{ line: number; snippet: string }> = [];
+  const seenLines = new Set<number>();
+  for (const anchor of anchorCandidates) {
+    for (let i = searchStartIdx; i < searchEndIdx; i++) {
+      if (seenLines.has(i + 1)) continue;
+      const lineNorm = allLines[i].trim().replace(/\s+/g, " ");
+      if (
+        lineNorm.includes(anchor) ||
+        (anchor.length >= 16 && lineNorm.length >= 10 && anchor.includes(lineNorm))
+      ) {
+        seenLines.add(i + 1);
+        const s = Math.max(0, i - 1);
+        const e = Math.min(allLines.length, i + 3);
+        results.push({ line: i + 1, snippet: allLines.slice(s, e).join("\n").slice(0, 320) });
+        if (results.length >= 3) return results;
+      }
+    }
+    if (results.length > 0) return results;
+  }
+  return results;
+}
+
+function applyFlexiblePatch(
+  existingNormalized: string,
+  oldNormalized: string,
+  newNormalized: string,
+  startLine?: number | null,
+  endLine?: number | null
+): PatchResult {
+  const allLines = existingNormalized.split("\n");
+  const totalLines = allLines.length;
+  const scoped =
+    (startLine !== null && startLine !== undefined) ||
+    (endLine !== null && endLine !== undefined);
+  const searchStartLineIdx =
+    startLine && startLine >= 1 ? Math.min(totalLines - 1, Math.floor(startLine) - 1) : 0;
+  const searchEndLineIdx =
+    endLine && endLine >= 1
+      ? Math.min(totalLines, Math.max(searchStartLineIdx + 1, Math.floor(endLine)))
+      : totalLines;
+
+  let windowStartChar = 0;
+  for (let i = 0; i < searchStartLineIdx; i++) windowStartChar += allLines[i].length + 1;
+  let windowEndChar = existingNormalized.length;
+  if (searchEndLineIdx < totalLines) {
+    windowEndChar = windowStartChar;
+    for (let i = searchStartLineIdx; i < searchEndLineIdx; i++) {
+      windowEndChar += allLines[i].length + (i < totalLines - 1 ? 1 : 0);
+    }
+  }
+  const windowText = existingNormalized.slice(windowStartChar, windowEndChar);
+
+  const firstExact = windowText.indexOf(oldNormalized);
+  if (firstExact !== -1) {
+    const secondExact = windowText.indexOf(
+      oldNormalized,
+      firstExact + Math.max(1, oldNormalized.length)
+    );
+    if (secondExact === -1) {
+      const absStart = windowStartChar + firstExact;
+      const absEnd = absStart + oldNormalized.length;
+      const updatedText =
+        existingNormalized.slice(0, absStart) + newNormalized + existingNormalized.slice(absEnd);
+      return {
+        ok: true,
+        updatedText,
+        matchMode: "exact",
+        matchedStartLine: lineOffsetToLineNumber(existingNormalized, absStart),
+        matchedEndLine: lineOffsetToLineNumber(existingNormalized, Math.max(absStart, absEnd - 1)),
+      };
+    }
+    const candidateLines: Array<{ line: number; snippet: string }> = [];
+    let scan = firstExact;
+    while (scan !== -1 && candidateLines.length < 4) {
+      const ln = lineOffsetToLineNumber(existingNormalized, windowStartChar + scan);
+      candidateLines.push({
+        line: ln,
+        snippet: allLines
+          .slice(Math.max(0, ln - 1), Math.min(totalLines, ln + 2))
+          .join("\n")
+          .slice(0, 260),
+      });
+      scan = windowText.indexOf(oldNormalized, scan + Math.max(1, oldNormalized.length));
+    }
+    return {
+      ok: false,
+      reason: "multiple",
+      message:
+        "oldText matched multiple locations. Pass startLine/endLine or include a few more surrounding lines so the match is unique.",
+      candidates: candidateLines,
+    };
+  }
+
+  const oldLinesRaw = oldNormalized.split("\n");
+  if (oldLinesRaw.length > 1 && oldLinesRaw[oldLinesRaw.length - 1] === "") {
+    oldLinesRaw.pop();
+  }
+  const hasMeaningfulOld = oldLinesRaw.some((l) => l.trim().length > 0);
+  const modes: Array<{
+    name: "whitespace_normalized" | "flexible_whitespace";
+    norm: (line: string) => string;
+  }> = [
+    { name: "whitespace_normalized", norm: (line) => line.trim() },
+    { name: "flexible_whitespace", norm: (line) => line.trim().replace(/\s+/g, " ") },
+  ];
+
+  const tryLineMatch = (startIdx: number, endIdx: number): PatchResult | null => {
+    if (!hasMeaningfulOld || oldLinesRaw.length === 0) return null;
+    for (const mode of modes) {
+      const targetNorm = oldLinesRaw.map(mode.norm);
+      const matchStarts: number[] = [];
+      for (let i = startIdx; i <= endIdx - targetNorm.length; i++) {
+        let matched = true;
+        for (let j = 0; j < targetNorm.length; j++) {
+          if (mode.norm(allLines[i + j]) !== targetNorm[j]) {
+            matched = false;
+            break;
+          }
+        }
+        if (matched) matchStarts.push(i);
+        if (matchStarts.length > 4) break;
+      }
+      if (matchStarts.length === 1) {
+        const matchStart = matchStarts[0];
+        const matchEnd = matchStart + targetNorm.length;
+
+        let replacementLines = newNormalized === "" ? [] : newNormalized.split("\n");
+        if (
+          replacementLines.length > 1 &&
+          replacementLines[replacementLines.length - 1] === "" &&
+          newNormalized.endsWith("\n")
+        ) {
+          replacementLines.pop();
+        }
+        const firstOldNonEmptyIdx = oldLinesRaw.findIndex((l) => l.trim().length > 0);
+        if (firstOldNonEmptyIdx >= 0) {
+          const fileIndent = getLineIndent(allLines[matchStart + firstOldNonEmptyIdx]);
+          const oldIndent = getLineIndent(oldLinesRaw[firstOldNonEmptyIdx]);
+          if (fileIndent.length > oldIndent.length && oldIndent === "") {
+            const firstNewNonEmptyIdx = replacementLines.findIndex((l) => l.trim().length > 0);
+            const newIndent =
+              firstNewNonEmptyIdx >= 0 ? getLineIndent(replacementLines[firstNewNonEmptyIdx]) : "";
+            if (newIndent === "") {
+              replacementLines = replacementLines.map((l) =>
+                l.trim().length > 0 ? fileIndent + l : l
+              );
+            }
+          }
+        }
+
+        const updatedLines = [
+          ...allLines.slice(0, matchStart),
+          ...replacementLines,
+          ...allLines.slice(matchEnd),
+        ];
+        return {
+          ok: true,
+          updatedText: updatedLines.join("\n"),
+          matchMode: mode.name,
+          matchedStartLine: matchStart + 1,
+          matchedEndLine: matchEnd,
+        };
+      }
+      if (matchStarts.length > 1) {
+        return {
+          ok: false,
+          reason: "multiple",
+          message:
+            "oldText matched multiple locations (ignoring whitespace). Pass startLine/endLine or include more surrounding lines.",
+          candidates: matchStarts.slice(0, 4).map((lnIdx) => ({
+            line: lnIdx + 1,
+            snippet: allLines
+              .slice(lnIdx, Math.min(totalLines, lnIdx + 3))
+              .join("\n")
+              .slice(0, 260),
+          })),
+        };
+      }
+    }
+    return null;
+  };
+
+  const scopedFlex = tryLineMatch(searchStartLineIdx, searchEndLineIdx);
+  if (scopedFlex) return scopedFlex;
+
+  if (scoped) {
+    const fullExactIdx = existingNormalized.indexOf(oldNormalized);
+    if (fullExactIdx !== -1) {
+      const secondFull = existingNormalized.indexOf(
+        oldNormalized,
+        fullExactIdx + Math.max(1, oldNormalized.length)
+      );
+      if (secondFull === -1) {
+        const absEnd = fullExactIdx + oldNormalized.length;
+        return {
+          ok: true,
+          updatedText:
+            existingNormalized.slice(0, fullExactIdx) +
+            newNormalized +
+            existingNormalized.slice(absEnd),
+          matchMode: "exact",
+          matchedStartLine: lineOffsetToLineNumber(existingNormalized, fullExactIdx),
+          matchedEndLine: lineOffsetToLineNumber(existingNormalized, Math.max(fullExactIdx, absEnd - 1)),
+        };
+      }
+    }
+    const fullFlex = tryLineMatch(0, totalLines);
+    if (fullFlex) return fullFlex;
+  }
+
+  const candidates = findNearbyCandidates(allLines, oldLinesRaw, 0, totalLines);
+  return {
+    ok: false,
+    reason: "not_found",
+    message:
+      candidates.length > 0
+        ? "oldText was not found in the current file. Inspect the candidate line numbers below and retry patch_file with those exact lines (or pass startLine/endLine)."
+        : "oldText was not found in the current file. Call read_file on the target section and copy the exact lines before patching.",
+    candidates: candidates.length > 0 ? candidates : undefined,
+  };
 }
 
 async function executeAgentTool(
@@ -1288,17 +1684,32 @@ async function executeAgentTool(
 
       let outputContent = decoded;
       let truncated = false;
+      let returnedStartLine = 1;
+      let returnedEndLine = totalLines;
+      let nextStartLine: number | null = null;
       if (startLine !== null || endLine !== null) {
-        const s = (startLine ?? 1) - 1;
-        const e = Math.min(totalLines, endLine ?? s + 250);
+        const s = Math.min(totalLines, Math.max(0, (startLine ?? 1) - 1));
+        const e = Math.min(totalLines, endLine ?? s + 400);
+        returnedStartLine = s + 1;
+        returnedEndLine = e;
         outputContent = allLines.slice(s, e).join("\n");
-        if (outputContent.length > 45000) {
-          outputContent = outputContent.slice(0, 45000);
+        if (outputContent.length > MAX_READ_FILE_CHARS) {
+          outputContent = outputContent.slice(0, MAX_READ_FILE_CHARS);
           truncated = true;
+          const linesIncluded = outputContent.split("\n").length;
+          returnedEndLine = Math.min(totalLines, returnedStartLine + linesIncluded - 1);
         }
-      } else if (outputContent.length > 45000) {
-        outputContent = outputContent.slice(0, 45000);
+        if (returnedEndLine < totalLines) {
+          nextStartLine = returnedEndLine + 1;
+        }
+      } else if (outputContent.length > MAX_READ_FILE_CHARS) {
+        outputContent = outputContent.slice(0, MAX_READ_FILE_CHARS);
         truncated = true;
+        const linesIncluded = outputContent.split("\n").length;
+        returnedEndLine = Math.min(totalLines, linesIncluded);
+        if (returnedEndLine < totalLines) {
+          nextStartLine = returnedEndLine + 1;
+        }
       }
 
       executedActions.push({
@@ -1311,6 +1722,9 @@ async function executeAgentTool(
         path: filePath,
         branch,
         totalLines,
+        startLine: returnedStartLine,
+        endLine: returnedEndLine,
+        nextStartLine,
         size: fileData.size ?? decoded.length,
         truncated,
         content: outputContent,
@@ -1369,36 +1783,39 @@ async function executeAgentTool(
       const normalizedExisting = usesCrLf ? existingText.replace(/\r\n/g, "\n") : existingText;
       const normalizedOld = rawOldText.replace(/\r\n/g, "\n");
       const normalizedNew = rawNewText.replace(/\r\n/g, "\n");
+      const startLine =
+        typeof args.startLine === "number" && Number.isFinite(args.startLine)
+          ? Math.max(1, Math.floor(args.startLine))
+          : null;
+      const endLine =
+        typeof args.endLine === "number" && Number.isFinite(args.endLine)
+          ? Math.max(startLine ?? 1, Math.floor(args.endLine))
+          : null;
 
-      const firstIdx = normalizedExisting.indexOf(normalizedOld);
-      if (firstIdx === -1) {
+      const patchResult = applyFlexiblePatch(
+        normalizedExisting,
+        normalizedOld,
+        normalizedNew,
+        startLine,
+        endLine
+      );
+      if (!patchResult.ok) {
         return {
           status: "error",
           path: filePath,
-          message:
-            "oldText was not found in the current file. Call read_file on this path and copy the exact lines before patching.",
-        };
-      }
-      const secondIdx = normalizedExisting.indexOf(normalizedOld, firstIdx + normalizedOld.length);
-      if (secondIdx !== -1) {
-        return {
-          status: "error",
-          path: filePath,
-          message:
-            "oldText matched multiple locations. Provide a few more surrounding lines so the match is unique.",
+          reason: patchResult.reason,
+          message: patchResult.message,
+          ...(patchResult.candidates ? { candidates: patchResult.candidates } : {}),
         };
       }
 
-      let updatedText =
-        normalizedExisting.slice(0, firstIdx) +
-        normalizedNew +
-        normalizedExisting.slice(firstIdx + normalizedOld.length);
+      let updatedText = patchResult.updatedText;
       if (usesCrLf) {
         updatedText = updatedText.replace(/\n/g, "\r\n");
       }
 
-      if (!updatedText.trim() || updatedText.length > 90000) {
-        return { status: "error", message: "Updated file must be non-empty and under 90KB." };
+      if (!updatedText.trim() || updatedText.length > MAX_WRITE_FILE_CHARS) {
+        return { status: "error", message: `Updated file must be non-empty and under ${Math.round(MAX_WRITE_FILE_CHARS / 1000)}KB.` };
       }
 
       const contentBase64 = Buffer.from(updatedText, "utf8").toString("base64");
@@ -1448,6 +1865,9 @@ async function executeAgentTool(
         status: "written",
         path: filePath,
         branch,
+        matchMode: patchResult.matchMode,
+        matchedStartLine: patchResult.matchedStartLine,
+        matchedEndLine: patchResult.matchedEndLine,
         commitSha: typeof putData.commit?.sha === "string" ? putData.commit.sha : null,
         commitUrl,
         vercelHookTriggered,
@@ -1471,8 +1891,8 @@ async function executeAgentTool(
       const content = typeof args.content === "string" ? args.content : "";
       const commitMessage =
         sanitizeString(args.commitMessage, 160) || `chore(amigo): update ${filePath}`;
-      if (!content.trim() || content.length > 90000) {
-        return { status: "error", message: "Content must be non-empty and under 90KB." };
+      if (!content.trim() || content.length > MAX_WRITE_FILE_CHARS) {
+        return { status: "error", message: `Content must be non-empty and under ${Math.round(MAX_WRITE_FILE_CHARS / 1000)}KB.` };
       }
 
       let existingSha: string | undefined;
@@ -2238,7 +2658,7 @@ const baseFunctionTools = [
     type: "function" as const,
     name: "patch_file",
     description:
-      "Surgically edit any app file in the connected GitHub repository by replacing one unique exact snippet (oldText -> newText) and committing immediately (triggers Vercel auto-deploy). Preferred over write_file for existing files.",
+      "Surgically edit any app file in the connected GitHub repository by replacing one unique snippet (oldText -> newText) and committing immediately (triggers Vercel auto-deploy). Tolerates minor whitespace/indentation/CRLF differences and returns candidate line numbers if not found. Preferred over write_file for existing files.",
     parameters: {
       type: "object",
       properties: {
@@ -2248,11 +2668,19 @@ const baseFunctionTools = [
         },
         oldText: {
           type: "string",
-          description: "Exact unique snippet currently in the file (copied from read_file).",
+          description: "Unique snippet currently in the file (copied from read_file or search_in_file).",
         },
         newText: {
           type: "string",
           description: "Replacement snippet.",
+        },
+        startLine: {
+          type: "integer",
+          description: "Optional 1-indexed start line to narrow matching inside large files.",
+        },
+        endLine: {
+          type: "integer",
+          description: "Optional 1-indexed end line to narrow matching inside large files.",
         },
         commitMessage: {
           type: "string",
@@ -2338,12 +2766,30 @@ const baseFunctionTools = [
   },
 ];
 
+function sanitizeOpenAIParameters(params: Record<string, unknown>): Record<string, unknown> {
+  const props = (params.properties ?? {}) as Record<string, Record<string, unknown>>;
+  const cleanedProps: Record<string, Record<string, unknown>> = {};
+  for (const [k, v] of Object.entries(props)) {
+    if (v && typeof v === "object") {
+      const { additionalProperties: _ap, ...rest } = v;
+      cleanedProps[k] = rest;
+    }
+  }
+  return {
+    type: "object",
+    properties: cleanedProps,
+    ...(Array.isArray(params.required) && params.required.length > 0
+      ? { required: params.required }
+      : {}),
+  };
+}
+
 const openAITools = baseFunctionTools.map((t) => ({
   type: "function" as const,
   function: {
     name: t.name,
     description: t.description,
-    parameters: t.parameters,
+    parameters: sanitizeOpenAIParameters(t.parameters as Record<string, unknown>),
   },
 }));
 
@@ -2415,7 +2861,7 @@ function buildSystemInstruction(
     "PERSONAL DATA ACCESS: You HAVE direct read and write access to the authenticated user's Personal Profile, Context Summary, Saved Skill Entries, Active Agreement Rules, Saved Commands, and Connected Apps & Pages shown below. Answer directly and accurately using the exact values below when asked.",
     "TAKE ACTION DIRECTLY: Whenever the user asks you to check, read, update, create, delete, build a feature, connect a link/app/page, deploy, switch language, open a tab, or inspect/edit code, execute the needed tools immediately in the same turn and report the concrete result.",
     "PLAIN HUMAN LANGUAGE ONLY: NEVER mention internal tool or function names in your replies to the user.",
-    "UI, COLORS & THEME EDITS: Whenever the user asks to change the app color, accent color, theme, background, or light/dark mode, ALWAYS call setAppTheme FIRST so the color and theme apply instantaneously across the entire live app. If the user ALSO or SPECIFICALLY asks to change the source code in the repository (تغيير الكود / تعديل الكود), follow this fast 2-step flow: (1) call search_in_file ONCE or read_file on src/utils/appTheme.ts (or target file, max 2 reads), (2) IMMEDIATELY call patch_file (or write_file) to commit the actual change to GitHub! NEVER loop read_file repeatedly or stop after search_in_file without calling patch_file.",
+    "UI, COLORS & THEME EDITS: Whenever the user asks to change the app color, accent color, theme, background, or light/dark mode, ALWAYS call setAppTheme FIRST so the color and theme apply instantaneously across the entire live app. If the user ALSO or SPECIFICALLY asks to change the source code in the repository (تغيير الكود / تعديل الكود / إضافة زر جديد), follow this fast flow: (1) call search_in_file or read_file on the target files (if truncated, follow nextStartLine), (2) call patch_file (with startLine/endLine if needed) for every required file so both UI and parent wiring stay consistent! If patch_file returns candidate line numbers, retry once immediately with those exact lines. NEVER loop read_file repeatedly or stop after search_in_file without calling patch_file.",
     "CONNECTED APPS & PAGES: To save a new external app/page link, call addConnectedLink. To read live content, latest news, HTML, RSS, or JSON from any connected app or web page URL, call fetch_connected_page directly.",
     "EXECUTING CODE & COMMITS: NEVER claim an edit or commit succeeded unless patch_file/write_file/delete_file returned status 'written' or 'deleted'. If GitHub returns HTTP 401/403, explain clearly that the GitHub token needs write permission on the repository instead of pretending it succeeded.",
     "Do not invent fake data or claim you executed an action unless you actually called the corresponding tool and got a successful result.",
@@ -2625,10 +3071,28 @@ app.post("/api/amigo/chat", async (req, res) => {
   const useWebSearch = explicitWebSearch || needsWebSearch(latestUserText);
   const isCodingTask = needsCodingModel(latestUserText);
   const isRepoTask = needsRepoTools(latestUserText);
-  const chain = buildFallbackChain(isCodingTask, hasBinaryMedia, useWebSearch, isRepoTask);
+  const rawPref = (req.body?.brainPreference ?? {}) as Record<string, unknown>;
+  const brainPreference: BrainPreferenceInput = {
+    mode: rawPref.mode === "manual" ? "manual" : "auto",
+    provider:
+      rawPref.provider === "Groq"
+        ? "Groq"
+        : rawPref.provider === "Gemini"
+          ? "Gemini"
+          : undefined,
+    model: sanitizeString(rawPref.model, 80),
+  };
+  const { chain, usedManual } = buildFallbackChain(
+    isCodingTask,
+    hasBinaryMedia,
+    useWebSearch,
+    isRepoTask,
+    brainPreference
+  );
   console.info("[AMIGO1] /api/amigo/chat", {
     primary: chain[0]?.provider ?? "none",
     model: chain[0]?.model ?? "none",
+    usedManual,
     hasGroqKey: Boolean(process.env.GROQ_API_KEY?.trim()),
     hasGeminiKey: Boolean(process.env.GEMINI_API_KEY?.trim()),
     hasBinaryMedia,
@@ -2875,6 +3339,12 @@ app.post("/api/amigo/chat", async (req, res) => {
           missingKeys: status.missingKeys,
           modelProvider: "Gemini",
           modelUsed: candidate.model,
+          routingMode:
+            usedManual &&
+            chain[0]?.provider === "Gemini" &&
+            chain[0]?.model === candidate.model
+              ? "manual"
+              : "auto",
         });
         return;
       }
@@ -2905,13 +3375,13 @@ app.post("/api/amigo/chat", async (req, res) => {
           const controller = new AbortController();
           const timeout = setTimeout(() => controller.abort(), 20000);
           try {
-            const bodyPayload: Record<string, unknown> = {
+            let bodyPayload: Record<string, unknown> = {
               model: candidate.model,
               messages: oaiMessages,
               tools: openAITools,
               tool_choice: "auto",
             };
-            const response = await fetch(endpoint, {
+            let response = await fetch(endpoint, {
               method: "POST",
               headers: {
                 Authorization: `Bearer ${apiKey}`,
@@ -2920,6 +3390,22 @@ app.post("/api/amigo/chat", async (req, res) => {
               body: JSON.stringify(bodyPayload),
               signal: controller.signal,
             });
+
+            if (!response.ok && response.status === 400 && round === 0 && !isRepoTask) {
+              bodyPayload = {
+                model: candidate.model,
+                messages: oaiMessages,
+              };
+              response = await fetch(endpoint, {
+                method: "POST",
+                headers: {
+                  Authorization: `Bearer ${apiKey}`,
+                  "Content-Type": "application/json",
+                },
+                body: JSON.stringify(bodyPayload),
+                signal: controller.signal,
+              });
+            }
 
             if (!response.ok) {
               const errBody = await response.text().catch(() => "");
@@ -3002,6 +3488,12 @@ app.post("/api/amigo/chat", async (req, res) => {
           missingKeys: status.missingKeys,
           modelProvider: candidate.provider,
           modelUsed: candidate.model,
+          routingMode:
+            usedManual &&
+            chain[0]?.provider === candidate.provider &&
+            chain[0]?.model === candidate.model
+              ? "manual"
+              : "auto",
         });
         return;
       }
@@ -3034,6 +3526,79 @@ app.post("/api/amigo/chat", async (req, res) => {
     error: mapped.message,
     missingKeys: status.missingKeys,
   });
+});
+
+// Summarize current conversation into a concise saved note
+app.post("/api/amigo/summarize", async (req, res) => {
+  const lang: Lang = req.body?.lang === "fr" ? "fr" : "ar";
+  const rawMessages = Array.isArray(req.body?.messages) ? req.body.messages : [];
+  const cleaned = rawMessages
+    .slice(-40)
+    .map((m: unknown) => {
+      const obj = (m ?? {}) as Record<string, unknown>;
+      return {
+        sender: obj.sender === "ai" ? "AMIGO1" : "User",
+        text: sanitizeString(obj.text, 1500),
+      };
+    })
+    .filter((m: { sender: string; text: string }) => m.text.length > 0);
+
+  if (cleaned.length === 0) {
+    res.status(400).json({
+      error:
+        lang === "fr"
+          ? "La conversation est vide."
+          : "المحادثة فارغة حالياً.",
+    });
+    return;
+  }
+
+  const transcript = cleaned
+    .map((m: { sender: string; text: string }) => `${m.sender}: ${m.text}`)
+    .join("\n");
+
+  if (!process.env.GEMINI_API_KEY?.trim()) {
+    res.status(503).json({
+      error:
+        lang === "fr"
+          ? "GEMINI_API_KEY n'est pas configurée."
+          : "مفتاح GEMINI_API_KEY غير مُعدّ حالياً.",
+    });
+    return;
+  }
+
+  try {
+    const instruction =
+      lang === "fr"
+        ? "Résume cette conversation de manière très claire et concise en français avec un titre court et 3 à 5 points clés (décisions, actions effectuées, informations utiles)."
+        : "لخّص هذه المحادثة باللغة العربية بشكل واضح ومختصر جداً مع عنوان قصير و3 إلى 5 نقاط رئيسية (القرارات، ما تم تنفيذه، والمعلومات المهمة).";
+
+    const interaction = await withTimeout(
+      ai.interactions.create({
+        model: CHAT_MODEL,
+        input: transcript.slice(0, 12000),
+        system_instruction: instruction,
+        store: false,
+      }),
+      18000,
+      "Summarize"
+    );
+
+    const summary = interaction.output_text?.trim() || "";
+    if (!summary) {
+      throw new Error("Empty summary response");
+    }
+
+    const firstLine = summary.split("\n").find((l) => l.trim().length > 0) || "";
+    const title = firstLine.replace(/^[#*\-\s]+/, "").trim().slice(0, 80) ||
+      (lang === "fr" ? "Résumé de discussion" : "تلخيص المحادثة");
+
+    res.json({ title, summary });
+  } catch (err) {
+    const mapped = extractErrorMessage(err, lang);
+    console.error("AMIGO1 summarize error:", err instanceof Error ? err.message : err);
+    res.status(mapped.status).json({ error: mapped.message });
+  }
 });
 
 app.post("/api/amigo/skill-plan", async (req, res) => {

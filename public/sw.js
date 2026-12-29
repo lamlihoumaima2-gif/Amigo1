@@ -1,4 +1,4 @@
-const CACHE_NAME = "amigo1-pwa-v2";
+const CACHE_NAME = "amigo1-pwa-v3";
 const APP_SHELL_ASSETS = [
   "/",
   "/index.html",
@@ -46,8 +46,15 @@ self.addEventListener("fetch", (event) => {
 
   const url = new URL(request.url);
 
-  // Never intercept API calls, auth popups, or cross-origin Firebase/Google APIs
-  if (url.pathname.startsWith("/api/")) return;
+  // Never intercept API calls, auth popups, Vite dev modules, or cross-origin Firebase/Google APIs
+  if (
+    url.pathname.startsWith("/api/") ||
+    url.pathname.startsWith("/src/") ||
+    url.pathname.startsWith("/@") ||
+    url.pathname.startsWith("/node_modules/")
+  ) {
+    return;
+  }
 
   const isGoogleFont =
     url.origin === "https://fonts.googleapis.com" ||
@@ -84,12 +91,33 @@ self.addEventListener("fetch", (event) => {
     url.pathname === "/sw.js"
   ) {
     event.respondWith(
-      fetch(request).catch(() => caches.match(request))
+      fetch(request, { cache: "no-store" }).catch(() => caches.match(request))
     );
     return;
   }
 
-  // Stale-while-revalidate for static assets & Google Fonts
+  // Network-first for scripts and styles so updates appear immediately on reload
+  if (
+    url.origin === self.location.origin &&
+    /\.(?:js|mjs|cjs|ts|tsx|css)$/i.test(url.pathname)
+  ) {
+    event.respondWith(
+      fetch(request)
+        .then((networkResponse) => {
+          if (networkResponse && networkResponse.status === 200) {
+            const copy = networkResponse.clone();
+            void caches.open(CACHE_NAME).then((cache) => {
+              void cache.put(request, copy);
+            });
+          }
+          return networkResponse;
+        })
+        .catch(() => caches.match(request))
+    );
+    return;
+  }
+
+  // Stale-while-revalidate for icons, images, and Google Fonts
   event.respondWith(
     caches.match(request).then((cachedResponse) => {
       const fetchPromise = fetch(request)

@@ -8,10 +8,13 @@ import {
   KeyRound,
   RefreshCw,
   ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
 } from "lucide-react";
 import type {
   ActiveBrainState,
   AppLang,
+  BrainPreference,
   EnvVarStatusItem,
   SystemKeysStatus,
 } from "../types";
@@ -21,6 +24,8 @@ interface ActiveBrainStatusCardProps {
   activeBrain: ActiveBrainState | null;
   status: SystemKeysStatus | null;
   loading: boolean;
+  brainPreference: BrainPreference;
+  onChangeBrainPreference: (next: BrainPreference) => void;
   onRefresh: () => void;
 }
 
@@ -87,6 +92,8 @@ export function ActiveBrainStatusCard({
   activeBrain,
   status,
   loading,
+  brainPreference,
+  onChangeBrainPreference,
   onRefresh,
 }: ActiveBrainStatusCardProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -104,6 +111,7 @@ export function ActiveBrainStatusCard({
   };
 
   const displayedBrain = activeBrain ?? status?.activeDefault ?? null;
+  const availableBrains = status?.availableBrains ?? [];
   const rawItems =
     status?.items && status.items.length > 0 ? status.items : FALLBACK_KEYS;
 
@@ -129,12 +137,12 @@ export function ActiveBrainStatusCard({
           </div>
           <div className="min-w-0">
             <h3 className="text-sm font-bold text-slate-900">
-              {isFr ? "Cerveaux & Clés serveur" : "حالة العقول ومفاتيح الخادم"}
+              {isFr ? "Cerveaux & Clés serveur" : "العقول السريعة ومفاتيح الخادم"}
             </h3>
             <p className="text-[11px] text-slate-500 mt-0.5">
               {isFr
-                ? "État en direct des variables configurées sur le serveur"
-                : "متابعة مباشرة للمفاتيح المفعّلة على الخادم (Secrets / Vercel)"}
+                ? "État en direct des cerveaux IA et variables configurées"
+                : "العقل المستخدم حالياً والاختيار التلقائي أو اليدوي"}
             </p>
           </div>
         </div>
@@ -149,36 +157,157 @@ export function ActiveBrainStatusCard({
         </button>
       </div>
 
-      {/* Live Active Brain Monitor */}
-      <div className="rounded-lg bg-white border border-slate-200 p-3 space-y-1.5">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-medium text-slate-500">
-            {isFr ? "Cerveau actif" : "العقل النشط حالياً"}
-          </span>
-          <span className="text-[11px] font-mono tabular-nums font-semibold text-slate-700">
-            {configuredCount}/{items.length} {isFr ? "prêts" : "جاهزة"}
-          </span>
-        </div>
-        {displayedBrain ? (
-          <div className="space-y-0.5">
-            <p className="text-sm font-bold text-blue-700 truncate">
-              {displayedBrain.modelLabel}
-            </p>
-            <p className="text-xs text-slate-600 flex flex-wrap items-center gap-x-1.5">
-              <span>{displayedBrain.accountLabel}</span>
-              {displayedBrain.maskedKey && (
-                <span dir="ltr" className="font-mono text-[11px] text-slate-500">
-                  (Key: {displayedBrain.maskedKey})
-                </span>
-              )}
-            </p>
+      {/* Live Active Brain Monitor & Mode Switcher */}
+      <div className="rounded-lg bg-white border border-slate-200 p-3 space-y-3">
+        <div className="space-y-1">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-slate-500">
+              {isFr ? "Cerveau utilisé actuellement" : "العقل المستخدم حالياً"}
+            </span>
+            <span className="text-[11px] font-mono tabular-nums font-semibold text-slate-700">
+              {configuredCount}/{items.length} {isFr ? "prêts" : "جاهزة"}
+            </span>
           </div>
-        ) : (
-          <p className="text-xs text-amber-700 font-medium">
-            {isFr
-              ? "Aucun fournisseur IA configuré sur le serveur."
-              : "لا يوجد أي مزوّد ذكاء اصطناعي مُعدّ على الخادم حالياً."}
-          </p>
+          {displayedBrain ? (
+            <div className="space-y-0.5">
+              <p className="text-sm font-bold text-blue-700 truncate">
+                {displayedBrain.modelLabel}
+              </p>
+              <p className="text-xs text-slate-600 flex flex-wrap items-center gap-x-1.5">
+                <span>{displayedBrain.accountLabel}</span>
+                {displayedBrain.maskedKey && (
+                  <span dir="ltr" className="font-mono text-[11px] text-slate-500">
+                    ({displayedBrain.maskedKey})
+                  </span>
+                )}
+                <span>·</span>
+                <span className="text-slate-700 font-medium">
+                  {brainPreference.mode === "manual"
+                    ? isFr
+                      ? "Manuel"
+                      : "اختيار يدوي"
+                    : isFr
+                      ? "Auto (AMIGO1)"
+                      : "تلقائي (أميجو)"}
+                </span>
+              </p>
+            </div>
+          ) : (
+            <p className="text-xs text-amber-700 font-medium">
+              {isFr
+                ? "Aucun fournisseur IA configuré sur le serveur."
+                : "لا يوجد أي مزوّد ذكاء اصطناعي مُعدّ على الخادم حالياً."}
+            </p>
+          )}
+        </div>
+
+        {/* Auto vs Manual Segmented Control */}
+        <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
+          <button
+            type="button"
+            onClick={() => onChangeBrainPreference({ mode: "auto" })}
+            className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-[11px] font-semibold rounded-md transition-colors min-h-[36px] ${
+              brainPreference.mode === "auto"
+                ? "bg-blue-700 text-white"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            <Sparkles className="w-3 h-3 shrink-0" />
+            <span className="truncate">
+              {isFr ? "Auto (AMIGO1)" : "تلقائي (أميجو يختار)"}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const firstAvail =
+                availableBrains.find((b) => b.available) ?? availableBrains[0];
+              onChangeBrainPreference({
+                mode: "manual",
+                provider: brainPreference.provider ?? firstAvail?.provider,
+                model: brainPreference.model ?? firstAvail?.model,
+              });
+            }}
+            className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-[11px] font-semibold rounded-md transition-colors min-h-[36px] ${
+              brainPreference.mode === "manual"
+                ? "bg-blue-700 text-white"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            <SlidersHorizontal className="w-3 h-3 shrink-0" />
+            <span className="truncate">
+              {isFr ? "Manuel" : "اختيار يدوي"}
+            </span>
+          </button>
+        </div>
+
+        {/* List of Fast Available Brains */}
+        {availableBrains.length > 0 && (
+          <div className="divide-y divide-slate-100 border-t border-slate-100 pt-1">
+            {availableBrains.map((brain) => {
+              const isManualSelected =
+                brainPreference.mode === "manual" &&
+                brainPreference.model === brain.model &&
+                (!brainPreference.provider ||
+                  brainPreference.provider === brain.provider);
+              const isCurrentlyRunning =
+                displayedBrain?.model === brain.model &&
+                displayedBrain?.provider === brain.provider;
+
+              return (
+                <button
+                  key={brain.id}
+                  type="button"
+                  disabled={!brain.available}
+                  onClick={() =>
+                    onChangeBrainPreference({
+                      mode: "manual",
+                      provider: brain.provider,
+                      model: brain.model,
+                    })
+                  }
+                  className={`w-full py-2 px-2 flex items-center justify-between gap-2 text-start rounded-md transition-colors min-h-[44px] ${
+                    !brain.available
+                      ? "opacity-45 cursor-not-allowed"
+                      : isManualSelected
+                        ? "bg-blue-50 text-blue-900"
+                        : "hover:bg-slate-50 text-slate-900"
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-xs font-bold truncate">
+                        {brain.modelLabel}
+                      </span>
+                      {isCurrentlyRunning && (
+                        <span className="text-[10px] font-semibold text-emerald-700 shrink-0">
+                          · {isFr ? "En cours" : "نشط الآن"}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-500 truncate">
+                      {isFr ? brain.speedTagFr : brain.speedTagAr}
+                    </p>
+                  </div>
+                  <div className="shrink-0">
+                    {isManualSelected ? (
+                      <Check className="w-4 h-4 text-blue-700" />
+                    ) : (
+                      <span className="text-[10px] font-medium text-slate-400">
+                        {brain.available
+                          ? isFr
+                            ? "Choisir"
+                            : "اختيار"
+                          : isFr
+                            ? "Indisp."
+                            : "غير متاح"}
+                      </span>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
         )}
       </div>
 

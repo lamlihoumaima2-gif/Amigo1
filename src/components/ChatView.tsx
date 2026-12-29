@@ -19,6 +19,7 @@ import {
   Paperclip,
   RotateCcw,
   Send,
+  SlidersHorizontal,
   Square,
   Volume2,
   X,
@@ -26,6 +27,8 @@ import {
 import type {
   ActiveBrainState,
   AppCopy,
+  AppLang,
+  BrainPreference,
   ChatMessage,
   ExecutedAction,
 } from "../types";
@@ -40,15 +43,18 @@ import {
 } from "../utils/chatAttachments";
 
 interface ChatViewProps {
+  lang: AppLang;
   messages: ChatMessage[];
   input: string;
   loading: boolean;
   copy: AppCopy;
   useWebSearch: boolean;
   activeBrain: ActiveBrainState | null;
+  brainPreference: BrainPreference;
   configuredKeysCount?: number;
   totalKeysCount?: number;
-  onOpenSettings: () => void;
+  onOpenBrainPicker: () => void;
+  onOpenChatParams: () => void;
   onToggleWebSearch: () => void;
   onInputChange: (val: string) => void;
   onSend: (overrideText?: string, attachments?: PreparedAttachment[]) => void;
@@ -71,15 +77,18 @@ function isSafePreviewSrc(raw: string | undefined): boolean {
 }
 
 export function ChatView({
+  lang,
   messages,
   input,
   loading,
   copy,
   useWebSearch,
   activeBrain,
+  brainPreference,
   configuredKeysCount,
   totalKeysCount,
-  onOpenSettings,
+  onOpenBrainPicker,
+  onOpenChatParams,
   onToggleWebSearch,
   onInputChange,
   onSend,
@@ -366,25 +375,35 @@ export function ChatView({
           {(activeBrain || typeof totalKeysCount === "number") && (
             <button
               type="button"
-              onClick={onOpenSettings}
+              onClick={onOpenBrainPicker}
               title={
                 activeBrain
-                  ? activeBrain.maskedKey
-                    ? `${activeBrain.accountLabel} (Key: ${activeBrain.maskedKey})`
-                    : activeBrain.accountLabel
+                  ? `${activeBrain.modelLabel} · ${activeBrain.accountLabel}`
                   : copy.settingsTitle
               }
-              className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors min-h-[40px] max-w-[200px]"
+              className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors min-h-[40px] max-w-[215px] sm:max-w-[260px]"
             >
               <Cpu className="w-3.5 h-3.5 shrink-0" />
-              {activeBrain && (
-                <span className="hidden sm:inline truncate">
-                  {activeBrain.modelLabel}
-                </span>
-              )}
+              <span className="truncate text-[11px] sm:text-xs font-semibold">
+                {activeBrain
+                  ? activeBrain.modelLabel
+                  : lang === "fr"
+                    ? "Cerveaux IA"
+                    : "العقول السريعة"}
+              </span>
+              <span className="hidden sm:inline text-[10px] opacity-80 shrink-0">
+                ·{" "}
+                {brainPreference.mode === "manual"
+                  ? lang === "fr"
+                    ? "Manuel"
+                    : "يدوي"
+                  : lang === "fr"
+                    ? "Auto"
+                    : "تلقائي"}
+              </span>
               {typeof configuredKeysCount === "number" &&
                 typeof totalKeysCount === "number" && (
-                  <span className="font-mono tabular-nums text-[11px] shrink-0">
+                  <span className="hidden md:inline font-mono tabular-nums text-[11px] shrink-0">
                     {configuredKeysCount}/{totalKeysCount}
                   </span>
                 )}
@@ -431,12 +450,12 @@ export function ChatView({
                       <span className="truncate">
                         {isUser ? "—" : copy.brand}
                       </span>
-                      {!isUser && msg.modelProvider && (
+                      {(msg.modelLabel || msg.modelProvider) && !isUser && (
                         <span
                           title={msg.modelUsed || msg.modelProvider}
-                          className="text-[10px] font-mono opacity-80 shrink-0"
+                          className="text-[10px] font-mono opacity-80 truncate"
                         >
-                          · {msg.modelProvider}
+                          · {msg.modelLabel || msg.modelProvider}
                         </span>
                       )}
                     </span>
@@ -859,6 +878,15 @@ export function ChatView({
             >
               <Mic className="w-3.5 h-3.5 text-blue-700" />
               <span>{copy.recordVoiceBtn}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenChatParams}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl transition-colors min-h-[38px]"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+              <span>{copy.chatParamsBtn}</span>
             </button>
 
             <button
