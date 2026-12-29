@@ -1,4 +1,4 @@
-const CACHE_NAME = "amigo1-pwa-v1";
+const CACHE_NAME = "amigo1-pwa-v2";
 const APP_SHELL_ASSETS = [
   "/",
   "/index.html",

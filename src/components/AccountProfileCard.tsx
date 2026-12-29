@@ -60,7 +60,7 @@ interface AccountProfileModalProps {
   profile: AccountProfile;
   lang: AppLang;
   onClose: () => void;
-  onSaveProfile: (next: AccountProfile) => void;
+  onSaveProfile: (next: AccountProfile) => void | Promise<void>;
   appName: string;
 }
 
@@ -126,6 +126,7 @@ export function AccountProfileModal({
   appName,
 }: AccountProfileModalProps) {
   const isFr = lang === "fr";
+  const formScrollRef = useRef<HTMLFormElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -155,6 +156,7 @@ export function AccountProfileModal({
     text: string;
   } | null>(null);
   const [copiedKey, setCopiedKey] = useState<"" | "code" | "profile">("");
+  const [savingProfile, setSavingProfile] = useState(false);
   const [gpsBusy, setGpsBusy] = useState(false);
   const [bioBusy, setBioBusy] = useState(false);
   const [patternOpen, setPatternOpen] = useState(false);
@@ -275,27 +277,42 @@ export function AccountProfileModal({
     void handleCopyText(summary, "profile");
   };
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (savingProfile) return;
     const cleanedName = fullName.trim();
     if (!cleanedName) {
       flash(
         "err",
         isFr ? "Le nom complet est requis." : "الاسم الكامل مطلوب."
       );
+      formScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
       return;
     }
-    onSaveProfile({
-      ...profile,
-      fullName: cleanedName,
-      phone: phone.trim(),
-      country: country.trim(),
-      postalCode: postalCode.trim(),
-      postalAddress: postalAddress.trim(),
-      saveLocation,
-      photoDataUrl,
-    });
-    flash("ok", isFr ? "Compte enregistré." : "تم حفظ بيانات الحساب.");
+    setSavingProfile(true);
+    try {
+      await onSaveProfile({
+        ...profile,
+        fullName: cleanedName,
+        phone: phone.trim(),
+        country: country.trim(),
+        postalCode: postalCode.trim(),
+        postalAddress: postalAddress.trim(),
+        saveLocation,
+        photoDataUrl,
+      });
+      onClose();
+    } catch {
+      flash(
+        "err",
+        isFr
+          ? "Erreur lors de l'enregistrement du compte."
+          : "حدث خطأ أثناء حفظ بيانات الحساب."
+      );
+      formScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+    } finally {
+      setSavingProfile(false);
+    }
   };
 
   const handleFormatChange = (fmt: AppCodeFormat) => {
@@ -555,8 +572,9 @@ export function AccountProfileModal({
 
         {/* Scrollable Content */}
         <form
+          ref={formScrollRef}
           id="account-profile-form"
-          onSubmit={handleSubmit}
+          onSubmit={(e) => void handleSubmit(e)}
           className="flex-1 overflow-y-auto px-4 sm:px-5 py-5 space-y-5"
         >
           {/* Feedback Banner */}
@@ -1457,10 +1475,19 @@ export function AccountProfileModal({
           <button
             type="submit"
             form="account-profile-form"
-            className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold rounded-xl transition-colors min-h-[44px] whitespace-nowrap"
+            disabled={savingProfile}
+            className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-colors min-h-[44px] whitespace-nowrap"
           >
             <Save className="w-4 h-4" />
-            <span>{isFr ? "Enregistrer le compte" : "حفظ الحساب"}</span>
+            <span>
+              {savingProfile
+                ? isFr
+                  ? "Enregistrement..."
+                  : "جارٍ الحفظ..."
+                : isFr
+                  ? "Enregistrer le compte"
+                  : "حفظ الحساب"}
+            </span>
           </button>
           <button
             type="button"

@@ -40,12 +40,6 @@ const KEY_INFO: Record<
     badgeAr: "ذكاء",
     badgeFr: "IA",
   },
-  OPENROUTER_API_KEY: {
-    ar: "OpenRouter — نماذج البرمجة المجانية (Qwen3 / DeepSeek)",
-    fr: "OpenRouter — Modèles de code gratuits (Qwen3 / DeepSeek)",
-    badgeAr: "ذكاء",
-    badgeFr: "IA",
-  },
   GITHUB_TOKEN: {
     ar: "صلاحية القراءة والتعديل التلقائي على المستودع",
     fr: "Accès autonome en lecture/écriture au dépôt",
@@ -80,7 +74,6 @@ const KEY_INFO: Record<
 
 const FALLBACK_KEYS: EnvVarStatusItem[] = [
   { key: "GROQ_API_KEY", category: "ai", configured: false, maskedValue: null, isSecret: true },
-  { key: "OPENROUTER_API_KEY", category: "ai", configured: false, maskedValue: null, isSecret: true },
   { key: "VERCEL_TOKEN", category: "vercel", configured: false, maskedValue: null, isSecret: true },
   { key: "VERCEL_PROJECT_ID", category: "vercel", configured: false, maskedValue: null, isSecret: true },
   { key: "GEMINI_API_KEY", category: "ai", configured: false, maskedValue: null, isSecret: true },
@@ -207,8 +200,8 @@ export function ActiveBrainStatusCard({
             <span>
               {missingItems.length === 0
                 ? isFr
-                  ? "Toutes les variables serveur sont prêtes (8/8)"
-                  : "جميع متغيرات الخادم مفعّلة (8/8)"
+                  ? `Toutes les variables serveur sont prêtes (${items.length}/${items.length})`
+                  : `جميع متغيرات الخادم مفعّلة (${items.length}/${items.length})`
                 : isFr
                   ? `Variables serveur (${missingItems.length} manquantes)`
                   : `متغيرات الخادم (${missingItems.length} بانتظار الإضافة في Secrets)`}

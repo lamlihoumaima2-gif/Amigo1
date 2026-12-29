@@ -19,7 +19,7 @@ const ai = new GoogleGenAI({
 const CHAT_MODEL = "gemini-flash-lite-latest";
 const CODING_MODEL = "gemini-helium";
 
-type ProviderName = "Gemini" | "Groq" | "OpenRouter";
+type ProviderName = "Gemini" | "Groq";
 
 type RouterCandidate = {
   provider: ProviderName;
@@ -27,7 +27,6 @@ type RouterCandidate = {
 };
 
 const GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions";
-const OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions";
 
 function needsWebSearch(text: string): boolean {
   return /(ابحث|بحث|أخبار|اخبار|اليوم|الطقس|سعر|أسعار|اسعار|حاليا|حالياً|جديد|نتيجة|مباراة|ترند|من هو|متى|أين|اين|cherche|recherche|actualit|météo|meteo|prix|aujourd'hui|news|weather|latest|current|price|2026)/i.test(
@@ -61,29 +60,26 @@ function isRateLimitError(err: unknown): boolean {
   return raw.includes("429") || raw.includes("RESOURCE_EXHAUSTED") || raw.toLowerCase().includes("quota") || raw.toLowerCase().includes("rate limit");
 }
 
-function buildFallbackChain(isCoding: boolean): RouterCandidate[] {
+function buildFallbackChain(
+  _isCoding: boolean,
+  hasBinaryMedia = false,
+  useWebSearch = false
+): RouterCandidate[] {
   const hasGemini = Boolean(process.env.GEMINI_API_KEY?.trim());
   const hasGroq = Boolean(process.env.GROQ_API_KEY?.trim());
-  const hasOpenRouter = Boolean(process.env.OPENROUTER_API_KEY?.trim());
+
+  if (hasBinaryMedia) {
+    return hasGemini
+      ? [
+          { provider: "Gemini", model: "gemini-flash-lite-latest" },
+          { provider: "Gemini", model: "gemini-flash-latest" },
+        ]
+      : [];
+  }
 
   const chain: RouterCandidate[] = [];
 
-  if (isCoding) {
-    if (hasOpenRouter) {
-      chain.push({ provider: "OpenRouter", model: "qwen/qwen3-coder:free" });
-      chain.push({ provider: "OpenRouter", model: "deepseek/deepseek-r1:free" });
-    }
-    if (hasGroq) {
-      chain.push({ provider: "Groq", model: "llama-3.3-70b-versatile" });
-    }
-    if (hasGemini) {
-      chain.push({ provider: "Gemini", model: "gemini-flash-lite-latest" });
-      chain.push({ provider: "Gemini", model: "gemini-flash-latest" });
-    }
-    if (hasOpenRouter) {
-      chain.push({ provider: "OpenRouter", model: "meta-llama/llama-3.3-70b-instruct:free" });
-    }
-  } else {
+  if (useWebSearch) {
     if (hasGemini) {
       chain.push({ provider: "Gemini", model: "gemini-flash-lite-latest" });
       chain.push({ provider: "Gemini", model: "gemini-flash-latest" });
@@ -91,9 +87,16 @@ function buildFallbackChain(isCoding: boolean): RouterCandidate[] {
     if (hasGroq) {
       chain.push({ provider: "Groq", model: "llama-3.3-70b-versatile" });
     }
-    if (hasOpenRouter) {
-      chain.push({ provider: "OpenRouter", model: "meta-llama/llama-3.3-70b-instruct:free" });
-    }
+    return chain;
+  }
+
+  // Primary: Groq (llama-3.3-70b-versatile) when configured, with Gemini immediate fallback
+  if (hasGroq) {
+    chain.push({ provider: "Groq", model: "llama-3.3-70b-versatile" });
+  }
+  if (hasGemini) {
+    chain.push({ provider: "Gemini", model: "gemini-flash-lite-latest" });
+    chain.push({ provider: "Gemini", model: "gemini-flash-latest" });
   }
 
   return chain;
@@ -106,7 +109,6 @@ const TRACKED_ENV_VARS: Array<{
 }> = [
   { key: "GEMINI_API_KEY", category: "ai", isSecret: true },
   { key: "GROQ_API_KEY", category: "ai", isSecret: true },
-  { key: "OPENROUTER_API_KEY", category: "ai", isSecret: true },
   { key: "GITHUB_TOKEN", category: "github", isSecret: true },
   { key: "GITHUB_REPO", category: "github", isSecret: false },
   { key: "GITHUB_BRANCH", category: "github", isSecret: false },
@@ -123,14 +125,12 @@ function maskSecretSuffix(raw: string | undefined): string | null {
 
 function getProviderAccountLabel(provider: ProviderName): string {
   if (provider === "Gemini") return "Google AI Studio";
-  if (provider === "Groq") return "Groq Cloud";
-  return "OpenRouter";
+  return "Groq Cloud";
 }
 
 function getProviderMaskedKey(provider: ProviderName): string | null {
   if (provider === "Gemini") return maskSecretSuffix(process.env.GEMINI_API_KEY);
-  if (provider === "Groq") return maskSecretSuffix(process.env.GROQ_API_KEY);
-  return maskSecretSuffix(process.env.OPENROUTER_API_KEY);
+  return maskSecretSuffix(process.env.GROQ_API_KEY);
 }
 
 function formatModelLabel(model: string): string {
@@ -143,12 +143,6 @@ function formatModelLabel(model: string): string {
       return "Gemini Helium";
     case "llama-3.3-70b-versatile":
       return "Groq Llama-3.3-70B";
-    case "qwen/qwen3-coder:free":
-      return "OpenRouter Qwen3-Coder";
-    case "deepseek/deepseek-r1:free":
-      return "OpenRouter DeepSeek-R1";
-    case "meta-llama/llama-3.3-70b-instruct:free":
-      return "OpenRouter Llama-3.3-70B";
     default:
       return model;
   }
@@ -198,14 +192,6 @@ function getSystemKeysStatus() {
       maskedKey: getProviderMaskedKey("Groq"),
       defaultModel: "llama-3.3-70b-versatile",
       defaultModelLabel: formatModelLabel("llama-3.3-70b-versatile"),
-    },
-    {
-      provider: "OpenRouter",
-      accountLabel: getProviderAccountLabel("OpenRouter"),
-      configured: Boolean(process.env.OPENROUTER_API_KEY?.trim()),
-      maskedKey: getProviderMaskedKey("OpenRouter"),
-      defaultModel: "qwen/qwen3-coder:free",
-      defaultModelLabel: formatModelLabel("qwen/qwen3-coder:free"),
     },
   ];
 
@@ -287,9 +273,18 @@ async function callOpenAICompatibleChat(
 
 type Lang = "ar" | "fr";
 
+type ChatInputAttachment = {
+  kind: "image" | "audio" | "file";
+  name: string;
+  mimeType: string;
+  base64Data?: string;
+  textContent?: string;
+};
+
 type ChatInputMessage = {
   sender: "user" | "ai";
   text: string;
+  attachments?: ChatInputAttachment[];
 };
 
 type ExecutedAction =
@@ -963,6 +958,85 @@ function isSafeHttpUrl(rawUrl: string): boolean {
   }
 }
 
+const ALLOWED_IMAGE_MIMES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+]);
+
+const ALLOWED_AUDIO_MIMES = new Set([
+  "audio/webm",
+  "audio/mp4",
+  "audio/mpeg",
+  "audio/ogg",
+  "audio/wav",
+  "audio/aac",
+  "audio/flac",
+]);
+
+function normalizeAttachmentMime(raw: string): string {
+  const base = raw.split(";")[0].trim().toLowerCase();
+  if (base === "image/jpg") return "image/jpeg";
+  if (base === "audio/mp3") return "audio/mpeg";
+  if (base === "audio/x-m4a" || base === "audio/m4a") return "audio/mp4";
+  if (base === "audio/x-wav" || base === "audio/wave") return "audio/wav";
+  return base;
+}
+
+function sanitizeAttachments(raw: unknown): ChatInputAttachment[] {
+  if (!Array.isArray(raw)) return [];
+  const results: ChatInputAttachment[] = [];
+  let totalBinaryBytes = 0;
+
+  for (const item of raw) {
+    if (results.length >= 3) break;
+    const obj = (item ?? {}) as Record<string, unknown>;
+    const name = sanitizeString(obj.name, 120) || "attachment";
+    const mime = normalizeAttachmentMime(sanitizeString(obj.mimeType, 100));
+    const kindRaw = obj.kind;
+    const kind: "image" | "audio" | "file" =
+      kindRaw === "image" || kindRaw === "audio" ? kindRaw : "file";
+
+    if (typeof obj.textContent === "string" && obj.textContent.length > 0) {
+      results.push({
+        kind: "file",
+        name,
+        mimeType: mime || "text/plain",
+        textContent: obj.textContent.slice(0, 35_000),
+      });
+      continue;
+    }
+
+    if (typeof obj.base64Data === "string" && obj.base64Data.length > 0) {
+      const stripped = obj.base64Data
+        .replace(/^data:[^;]+;base64,/i, "")
+        .replace(/\s+/g, "");
+      if (!/^[A-Za-z0-9+/=]+$/.test(stripped)) continue;
+
+      const approxBytes = Math.floor((stripped.length * 3) / 4);
+      if (approxBytes <= 0 || approxBytes > Math.floor(3.5 * 1024 * 1024)) continue;
+      if (totalBinaryBytes + approxBytes > Math.floor(5 * 1024 * 1024)) continue;
+
+      const allowed =
+        (kind === "image" && ALLOWED_IMAGE_MIMES.has(mime)) ||
+        (kind === "audio" && ALLOWED_AUDIO_MIMES.has(mime)) ||
+        mime === "application/pdf";
+
+      if (!allowed) continue;
+      totalBinaryBytes += approxBytes;
+      results.push({
+        kind,
+        name,
+        mimeType: mime,
+        base64Data: stripped,
+      });
+    }
+  }
+
+  return results;
+}
+
 const baseFunctionTools = [
   {
     type: "function" as const,
@@ -1235,7 +1309,8 @@ function buildSystemInstruction(
     "USER AUTHORITY FIRST: Always execute what the user directly tells you to do and obey their active Agreement Rules above everything else (only respecting safety blocks against deleting core app files without confirmation).",
     "PERSONAL DATA ACCESS: You HAVE direct read access to the authenticated user's Personal Profile, Context Summary, Saved Skill Entries, Active Agreement Rules, and Saved Commands shown below.",
     "When the user asks about their personal information (name, email, phone, postal code, postal address, country, saved skill records) or asks you to use them (e.g., filling forms, drafting letters, answering personal questions), answer directly and accurately using the exact values below. Never say you cannot read or access their personal information.",
-    "TAKE ACTION DIRECTLY: Whenever the user asks you to update their personal info (updateUserProfile), log a skill entry (addSkillEntry), remember or toggle a rule (addAgreementRule / toggleAgreementRule), save a command (saveCommand), build a new skill (learnAndBuildSkill), switch app language (setAppLanguage), or inspect/edit the app on GitHub (list_files / read_file / write_file / delete_file), execute the matching tool immediately instead of merely talking.",
+    "TAKE ACTION DIRECTLY: Whenever the user asks you to check, read, update personal info, log a skill entry, remember/toggle a rule, save a command, build a skill, switch language, or inspect/edit code, execute the needed tool or read the context immediately and report the concrete result—never ask 'do you want me to run a check?' first unless deletion requires confirmation.",
+    "PLAIN HUMAN LANGUAGE ONLY: NEVER mention internal tool or function names (such as list_files, read_file, write_file, delete_file, updateUserProfile, addSkillEntry, addAgreementRule, saveCommand, learnAndBuildSkill, toggleAgreementRule, or setAppLanguage) in your replies to the user.",
     "CRITICAL SAFETY & HUMAN-IN-THE-LOOP RULE (MANDATORY BEFORE DELETION OR MAJOR REPLACEMENT):",
     "1) Always use list_files / read_file before modifying or proposing to delete any file.",
     "2) Before calling delete_file, removing any existing feature, or overwriting a major block of existing code, STOP and consult the user first in their language (Arabic or French).",
@@ -1321,7 +1396,7 @@ function extractErrorMessage(err: unknown, lang: Lang): { status: number; messag
 async function createServer() {
   const app = express();
   app.set("trust proxy", 1);
-  app.use(express.json({ limit: "256kb" }));
+  app.use(express.json({ limit: "12mb" }));
 
   // Basic health check
   app.get("/api/health", (_req, res) => {
@@ -1339,16 +1414,26 @@ async function createServer() {
     const lang: Lang = req.body?.lang === "fr" ? "fr" : "ar";
 
     const rawMessages = Array.isArray(req.body?.messages) ? req.body.messages : [];
-    const messages: ChatInputMessage[] = rawMessages
-      .slice(-20)
-      .map((m: unknown) => {
+    const slicedMessages = rawMessages.slice(-20);
+    const messages: ChatInputMessage[] = slicedMessages
+      .map((m: unknown, idx: number) => {
         const item = (m ?? {}) as Record<string, unknown>;
+        const sender: "user" | "ai" = item.sender === "ai" ? "ai" : "user";
+        const isLast = idx === slicedMessages.length - 1;
+        const attachments =
+          isLast && sender === "user"
+            ? sanitizeAttachments(item.attachments)
+            : undefined;
         return {
-          sender: item.sender === "ai" ? "ai" : "user",
+          sender,
           text: sanitizeString(item.text, 4000),
+          ...(attachments && attachments.length > 0 ? { attachments } : {}),
         };
       })
-      .filter((m: ChatInputMessage) => m.text.length > 0);
+      .filter(
+        (m: ChatInputMessage) =>
+          m.text.length > 0 || (m.attachments && m.attachments.length > 0)
+      );
 
     if (messages.length === 0) {
       res.status(400).json({
@@ -1357,20 +1442,34 @@ async function createServer() {
       return;
     }
 
-    const latestUserText =
-      [...messages].reverse().find((m) => m.sender === "user")?.text ?? "";
+    const latestUserMsg = [...messages].reverse().find((m) => m.sender === "user");
+    const latestUserText = latestUserMsg?.text ?? "";
+    const hasBinaryMedia = Boolean(
+      latestUserMsg?.attachments?.some((att) => Boolean(att.base64Data))
+    );
     const explicitWebSearch = req.body?.useWebSearch === true;
     const useWebSearch = explicitWebSearch || needsWebSearch(latestUserText);
     const isCodingTask = needsCodingModel(latestUserText);
-    const chain = buildFallbackChain(isCodingTask);
+    const chain = buildFallbackChain(isCodingTask, hasBinaryMedia, useWebSearch);
+    console.info("[AMIGO1] /api/amigo/chat", {
+      primary: chain[0]?.provider ?? "none",
+      model: chain[0]?.model ?? "none",
+      hasGroqKey: Boolean(process.env.GROQ_API_KEY?.trim()),
+      hasGeminiKey: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      hasBinaryMedia,
+      useWebSearch,
+    });
 
     if (chain.length === 0) {
       const status = getSystemKeysStatus();
       res.status(503).json({
-        error:
-          lang === "fr"
-            ? "Aucune clé API IA n'est configurée (GEMINI_API_KEY, GROQ_API_KEY ou OPENROUTER_API_KEY)."
-            : "لا يوجد أي مفتاح API مُعدّ حالياً (GEMINI_API_KEY أو GROQ_API_KEY أو OPENROUTER_API_KEY).",
+        error: hasBinaryMedia
+          ? lang === "fr"
+            ? "L'analyse des images, fichiers PDF et messages vocaux nécessite GEMINI_API_KEY dans Settings > Secrets."
+            : "تحليل الصور وملفات PDF والرسائل الصوتية يتطلب توفر GEMINI_API_KEY في Settings > Secrets."
+          : lang === "fr"
+            ? "Aucune clé API IA n'est configurée (GEMINI_API_KEY ou GROQ_API_KEY)."
+            : "لا يوجد أي مفتاح API مُعدّ حالياً (GEMINI_API_KEY أو GROQ_API_KEY).",
         missingKeys: status.missingKeys,
       });
       return;
@@ -1423,17 +1522,64 @@ async function createServer() {
       userProfile
     );
 
-    const conversationSteps = messages.map((m) =>
-      m.sender === "user"
-        ? {
-            type: "user_input" as const,
-            content: [{ type: "text" as const, text: m.text }],
+    const defaultAttachmentPrompt =
+      lang === "fr"
+        ? "Examine attentivement les pièces jointes (image, audio ou document) et réponds à la demande de l'utilisateur ou exécute l'action demandée."
+        : "افحص المرفقات بعناية (صورة أو تسجيل صوتي أو ملف) وأجب المستخدم أو نفّذ ما يطلبه مباشرة.";
+
+    const conversationSteps = messages.map((m) => {
+      if (m.sender === "ai") {
+        return {
+          type: "model_output" as const,
+          content: [{ type: "text" as const, text: m.text }],
+        };
+      }
+
+      const contentBlocks: Array<Record<string, unknown>> = [];
+      const textSnippets: string[] = [];
+
+      for (const att of m.attachments ?? []) {
+        if (att.textContent) {
+          textSnippets.push(
+            `[ملف مرفق / Fichier joint: ${att.name}]\n${att.textContent}`
+          );
+        } else if (att.base64Data) {
+          if (att.kind === "image") {
+            contentBlocks.push({
+              type: "image",
+              mime_type: att.mimeType,
+              data: att.base64Data,
+            });
+          } else if (att.kind === "audio") {
+            contentBlocks.push({
+              type: "audio",
+              mime_type: att.mimeType,
+              data: att.base64Data,
+            });
+          } else if (att.mimeType === "application/pdf") {
+            contentBlocks.push({
+              type: "document",
+              mime_type: "application/pdf",
+              data: att.base64Data,
+            });
           }
-        : {
-            type: "model_output" as const,
-            content: [{ type: "text" as const, text: m.text }],
-          }
-    );
+        }
+      }
+
+      const combinedText = [m.text, ...textSnippets]
+        .filter((s) => s.trim().length > 0)
+        .join("\n\n");
+
+      contentBlocks.push({
+        type: "text",
+        text: combinedText || defaultAttachmentPrompt,
+      });
+
+      return {
+        type: "user_input" as const,
+        content: contentBlocks,
+      };
+    });
 
     const selectedTools = useWebSearch
       ? [{ type: "google_search" as const }, ...baseFunctionTools]
@@ -1443,6 +1589,7 @@ async function createServer() {
     let sawRateLimit = false;
 
     const MAX_TOOL_ROUNDS = 4;
+    const geminiTimeoutMs = hasBinaryMedia ? 40000 : 20000;
 
     for (const candidate of chain) {
       try {
@@ -1461,7 +1608,7 @@ async function createServer() {
                 tools: selectedTools,
                 store: false,
               }),
-              20000,
+              geminiTimeoutMs,
               `Gemini(${candidate.model}-r${round + 1})`
             );
 
@@ -1532,25 +1679,25 @@ async function createServer() {
           return;
         }
 
-        if (candidate.provider === "Groq" || candidate.provider === "OpenRouter") {
-          const isGroq = candidate.provider === "Groq";
-          const apiKey = isGroq
-            ? process.env.GROQ_API_KEY?.trim() || ""
-            : process.env.OPENROUTER_API_KEY?.trim() || "";
-          const endpoint = isGroq ? GROQ_ENDPOINT : OPENROUTER_ENDPOINT;
-          const extraHeaders: Record<string, string> = isGroq ? {} : { "X-Title": "AMIGO1" };
-          if (!isGroq && process.env.APP_URL && isSafeHttpUrl(process.env.APP_URL)) {
-            extraHeaders["HTTP-Referer"] = process.env.APP_URL;
-          }
-
-          const allowTools = isGroq || candidate.model === "qwen/qwen3-coder:free";
+        if (candidate.provider === "Groq") {
+          const apiKey = process.env.GROQ_API_KEY?.trim() || "";
+          const endpoint = GROQ_ENDPOINT;
+          const allowTools = true;
           const executedActions: ExecutedAction[] = [];
           const oaiMessages: Array<Record<string, unknown>> = [
             { role: "system", content: systemInstruction },
-            ...messages.map((m) => ({
-              role: m.sender === "ai" ? "assistant" : "user",
-              content: m.text,
-            })),
+            ...messages.map((m) => {
+              const textSnippets = (m.attachments ?? [])
+                .filter((att) => Boolean(att.textContent))
+                .map((att) => `[ملف مرفق / Fichier joint: ${att.name}]\n${att.textContent}`);
+              const merged = [m.text, ...textSnippets]
+                .filter((s) => s.trim().length > 0)
+                .join("\n\n");
+              return {
+                role: m.sender === "ai" ? "assistant" : "user",
+                content: merged || defaultAttachmentPrompt,
+              };
+            }),
           ];
 
           let reply = "";
@@ -1570,7 +1717,6 @@ async function createServer() {
                 headers: {
                   Authorization: `Bearer ${apiKey}`,
                   "Content-Type": "application/json",
-                  ...extraHeaders,
                 },
                 body: JSON.stringify(bodyPayload),
                 signal: controller.signal,
@@ -1682,8 +1828,8 @@ async function createServer() {
       res.status(429).json({
         error:
           lang === "fr"
-            ? "Tous les fournisseurs IA disponibles ont atteint leur limite de quota (429). Ajoutez GROQ_API_KEY ou OPENROUTER_API_KEY ou réessayez dans un instant."
-            : "وصلت جميع نماذج الذكاء الاصطناعي المتاحة حالياً إلى حد الاستخدام (429). يمكنك إضافة GROQ_API_KEY أو OPENROUTER_API_KEY كبديل احتياطي، أو المحاولة بعد قليل.",
+            ? "Tous les fournisseurs IA disponibles ont atteint leur limite de quota (429). Ajoutez GROQ_API_KEY ou GEMINI_API_KEY ou réessayez dans un instant."
+            : "وصلت جميع نماذج الذكاء الاصطناعي المتاحة حالياً إلى حد الاستخدام (429). يمكنك إضافة GROQ_API_KEY أو GEMINI_API_KEY كبديل احتياطي، أو المحاولة بعد قليل.",
         missingKeys: status.missingKeys,
       });
       return;

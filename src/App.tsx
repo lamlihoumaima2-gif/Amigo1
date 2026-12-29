@@ -43,6 +43,7 @@ import {
   saveAccountProfile,
   type AccountProfile,
 } from "./utils/smartGuardPin";
+import type { PreparedAttachment } from "./utils/chatAttachments";
 
 function readStorage<T>(key: string, fallback: T): T {
   try {
@@ -102,6 +103,7 @@ export default function App() {
   const [keysStatus, setKeysStatus] = useState<SystemKeysStatus | null>(null);
   const [keysStatusLoading, setKeysStatusLoading] = useState(false);
   const [activeBrain, setActiveBrain] = useState<ActiveBrainState | null>(null);
+  const [profileSavedNotice, setProfileSavedNotice] = useState(false);
 
   const [agreementRules, setAgreementRules] = useState<AgreementRule[]>(() =>
     readStorage<AgreementRule[]>("amigo_agreement_rules", [])
@@ -158,7 +160,23 @@ export default function App() {
   }, [skillEntries]);
 
   useEffect(() => {
-    localStorage.setItem("amigo_messages", JSON.stringify(messages.slice(-50)));
+    try {
+      const serializable = messages.slice(-50).map((m) =>
+        m.attachments && m.attachments.length > 0
+          ? {
+              ...m,
+              attachments: m.attachments.map((att) =>
+                att.previewUrl?.startsWith("blob:")
+                  ? { ...att, previewUrl: undefined }
+                  : att
+              ),
+            }
+          : m
+      );
+      localStorage.setItem("amigo_messages", JSON.stringify(serializable));
+    } catch {
+      // Ignore storage quota errors when many image thumbnails exist
+    }
   }, [messages]);
 
   useEffect(() => {
@@ -193,14 +211,22 @@ export default function App() {
   const handleProfileReady = useCallback(
     (profile: AccountProfile, user: FirebaseUser, existsInCloud: boolean) => {
       const local = loadAccountProfile();
+      const sameUser = !local.uid || local.uid === user.uid;
       const merged: AccountProfile = {
-        ...local,
+        ...(sameUser ? local : {}),
         ...profile,
-        email: profile.email || user.email || local.email,
-        fullName: profile.fullName || local.fullName || user.displayName || "",
-        phone: profile.phone || local.phone || "",
-        postalCode: profile.postalCode || local.postalCode || "",
-        postalAddress: profile.postalAddress || local.postalAddress || "",
+        uid: user.uid,
+        email: profile.email || user.email || (sameUser ? local.email : ""),
+        fullName:
+          profile.fullName ||
+          (sameUser ? local.fullName : "") ||
+          user.displayName ||
+          "",
+        phone: profile.phone || (sameUser ? local.phone : "") || "",
+        postalCode:
+          profile.postalCode || (sameUser ? local.postalCode : "") || "",
+        postalAddress:
+          profile.postalAddress || (sameUser ? local.postalAddress : "") || "",
       };
       setFirebaseUser(user);
       setProfileExistsInCloud(existsInCloud);
@@ -221,29 +247,36 @@ export default function App() {
     void signOutUser();
   };
 
-  const handleSaveAccountProfile = (next: AccountProfile) => {
-    saveAccountProfile(next);
-    setAccountProfile(next);
+  const handleSaveAccountProfile = async (
+    next: AccountProfile
+  ): Promise<void> => {
+    const withUid: AccountProfile = {
+      ...next,
+      uid: firebaseUser?.uid ?? next.uid,
+      email: next.email || firebaseUser?.email || accountProfile.email,
+    };
+    saveAccountProfile(withUid);
+    setAccountProfile(withUid);
+
     if (firebaseUser) {
-      void saveUserProfileToFirestore(
-        firebaseUser,
-        {
-          fullName: next.fullName,
-          phone: next.phone,
-          postalCode: next.postalCode ?? "",
-          postalAddress: next.postalAddress,
-        },
-        profileExistsInCloud
-      )
-        .then((saved) => {
-          const merged: AccountProfile = { ...next, ...saved };
-          setProfileExistsInCloud(true);
-          saveAccountProfile(merged);
-          setAccountProfile(merged);
-        })
-        .catch(() => {
-          // Error logged by handleFirestoreError; local profile stays usable until retry
-        });
+      try {
+        const saved = await saveUserProfileToFirestore(
+          firebaseUser,
+          {
+            fullName: withUid.fullName,
+            phone: withUid.phone,
+            postalCode: withUid.postalCode ?? "",
+            postalAddress: withUid.postalAddress,
+          },
+          profileExistsInCloud
+        );
+        const merged: AccountProfile = { ...withUid, ...saved };
+        setProfileExistsInCloud(true);
+        saveAccountProfile(merged);
+        setAccountProfile(merged);
+      } catch {
+        // Error logged by handleFirestoreError; local profile stays saved
+      }
     }
   };
 
@@ -544,24 +577,43 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
     return learned;
   };
 
-  const handleSend = async (overrideText?: string) => {
+  const handleSend = async (
+    overrideText?: string,
+    attachments?: PreparedAttachment[]
+  ) => {
     const userText = (overrideText ?? input).trim();
-    if (!userText || loading) return;
+    const hasAttachments = Boolean(attachments && attachments.length > 0);
+    if ((!userText && !hasAttachments) || loading) return;
 
-    setInput("");
+    if (!overrideText) {
+      setInput("");
+    }
     const userMsg: ChatMessage = {
       id: `u-${Date.now()}`,
       sender: "user",
       text: userText,
       timestamp: formatTime(),
+      ...(hasAttachments
+        ? { attachments: attachments!.map((a) => a.display) }
+        : {}),
     };
     const updatedMessages = [...messages, userMsg];
     setMessages(updatedMessages);
     setLoading(true);
 
+    const agentMessages = updatedMessages.map((m, idx) =>
+      idx === updatedMessages.length - 1 && hasAttachments
+        ? {
+            sender: m.sender,
+            text: m.text,
+            attachments: attachments!.map((a) => a.payload),
+          }
+        : { sender: m.sender, text: m.text }
+    );
+
     try {
       const result = await askAmigoAgent(
-        updatedMessages,
+        agentMessages,
         buildContextSummary(),
         {
           onAddRule: addAgreementRule,
@@ -836,7 +888,16 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
         </header>
 
         {/* Main Content Area */}
-        <main className="flex-1 min-h-0 overflow-hidden pb-16 lg:pb-0 bg-slate-100">
+        <main className="relative flex-1 min-h-0 overflow-hidden pb-16 lg:pb-0 bg-slate-100">
+          {profileSavedNotice && (
+            <div className="fixed top-16 lg:top-4 inset-x-4 sm:inset-x-auto sm:end-6 z-40 pointer-events-none flex justify-center sm:justify-end">
+              <div className="px-4 py-2.5 rounded-xl bg-teal-700 text-white text-xs sm:text-sm font-semibold shadow-lg">
+                {lang === "fr"
+                  ? "Compte enregistré."
+                  : "تم حفظ الحساب بنجاح."}
+              </div>
+            </div>
+          )}
           {activeTab === "chat" && (
             <ChatView
               messages={messages}
@@ -944,7 +1005,11 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
           profile={accountProfile}
           lang={lang}
           onClose={() => setAccountModalOpen(false)}
-          onSaveProfile={handleSaveAccountProfile}
+          onSaveProfile={async (next) => {
+            await handleSaveAccountProfile(next);
+            setProfileSavedNotice(true);
+            window.setTimeout(() => setProfileSavedNotice(false), 2600);
+          }}
           appName="AMIGO1"
         />
       </div>

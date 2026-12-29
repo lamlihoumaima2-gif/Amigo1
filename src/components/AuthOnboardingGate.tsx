@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { onAuthStateChanged, type User as FirebaseUser } from "firebase/auth";
 import { Globe, Loader2, LogOut, ShieldCheck, UserCheck } from "lucide-react";
 import {
@@ -33,6 +33,8 @@ export function AuthOnboardingGate({
   children,
 }: AuthOnboardingGateProps) {
   const isFr = lang === "fr";
+  const isFrRef = useRef(isFr);
+  isFrRef.current = isFr;
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<FirebaseUser | null>(null);
   const [loadingProfile, setLoadingProfile] = useState(false);
@@ -80,7 +82,7 @@ export function AuthOnboardingGate({
           setFullName(nextUser.displayName || "");
           setNeedsOnboarding(true);
           setError(
-            isFr
+            isFrRef.current
               ? "Impossible de charger le profil enregistré. Vous pouvez compléter vos informations ci-dessous."
               : "تعذّر تحميل بيانات الملف الشخصي. يمكنك إكمال معلوماتك أدناه."
           );
@@ -91,7 +93,7 @@ export function AuthOnboardingGate({
     });
 
     return () => unsubscribe();
-  }, [onProfileReady, onSignedOut, isFr]);
+  }, [onProfileReady, onSignedOut]);
 
   const handleGoogleSignIn = async () => {
     setError("");

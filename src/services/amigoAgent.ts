@@ -2,6 +2,7 @@ import type {
   AgentUserProfileContext,
   AgreementRule,
   AppLang,
+  ChatAttachmentPayload,
   ExecutedAction,
   GroundingSource,
   LearnedSkill,
@@ -62,7 +63,11 @@ export async function fetchSystemKeysStatus(): Promise<SystemKeysStatus | null> 
 }
 
 export async function askAmigoAgent(
-  messages: Array<{ sender: "user" | "ai"; text: string }>,
+  messages: Array<{
+    sender: "user" | "ai";
+    text: string;
+    attachments?: ChatAttachmentPayload[];
+  }>,
   contextSummary: string,
   callbacks: AgentCallbacks,
   lang: AppLang,
@@ -72,7 +77,7 @@ export async function askAmigoAgent(
   userProfile?: AgentUserProfileContext
 ): Promise<AgentResult> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 45000);
+  const timeout = setTimeout(() => controller.abort(), 60000);
   try {
     const response = await fetch("/api/amigo/chat", {
       method: "POST",
@@ -83,7 +88,13 @@ export async function askAmigoAgent(
         useWebSearch,
         contextSummary,
         userProfile,
-        messages: messages.map((m) => ({ sender: m.sender, text: m.text })),
+        messages: messages.map((m) => ({
+          sender: m.sender,
+          text: m.text,
+          ...(m.attachments && m.attachments.length > 0
+            ? { attachments: m.attachments }
+            : {}),
+        })),
         skills: skills.map((s) => ({
           skillName: s.skillName,
           understoodSummary: s.understoodSummary,

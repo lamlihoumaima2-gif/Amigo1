@@ -115,11 +115,32 @@ export interface GroundingSource {
   title?: string;
 }
 
+export interface ChatAttachmentPayload {
+  id: string;
+  kind: "image" | "audio" | "file";
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  base64Data?: string;
+  textContent?: string;
+}
+
+export interface ChatMessageAttachment {
+  id: string;
+  kind: "image" | "audio" | "file";
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  previewUrl?: string;
+  textPreview?: string;
+}
+
 export interface ChatMessage {
   id: string;
   sender: "user" | "ai";
   text: string;
   timestamp: string;
+  attachments?: ChatMessageAttachment[];
   actions?: ExecutedAction[];
   sources?: GroundingSource[];
   modelProvider?: string;
@@ -199,6 +220,18 @@ export interface AppCopy {
   chatThinking: string;
   sourcesLabel: string;
   openAction: string;
+  attachFileBtn: string;
+  recordVoiceBtn: string;
+  stopRecordingBtn: string;
+  cancelRecordingBtn: string;
+  recordingActive: string;
+  removeAttachment: string;
+  voiceClipLabel: string;
+  webSearchBtn: string;
+  attachmentTooLarge: string;
+  attachmentUnsupported: string;
+  attachmentLimitReached: string;
+  micPermissionError: string;
   starterPrompts: string[];
   skillsTitle: string;
   skillsSubtitle: string;
@@ -273,6 +306,18 @@ export const COPY: Record<AppLang, AppCopy> = {
     chatThinking: "جارٍ التفكير...",
     sourcesLabel: "المصادر",
     openAction: "عرض",
+    attachFileBtn: "ملف أو صورة",
+    recordVoiceBtn: "تسجيل صوتي",
+    stopRecordingBtn: "إيقاف وحفظ",
+    cancelRecordingBtn: "إلغاء",
+    recordingActive: "جارٍ التسجيل الصوتي...",
+    removeAttachment: "إزالة المرفق",
+    voiceClipLabel: "رسالة صوتية",
+    webSearchBtn: "بحث الويب",
+    attachmentTooLarge: "حجم الملف كبير جداً (الحد الأقصى 2.8 ميجابايت للمرفق).",
+    attachmentUnsupported: "نوع الملف غير مدعوم. يمكنك إرسال الصور، الصوت، PDF أو الملفات النصية.",
+    attachmentLimitReached: "يمكن إرفاق 3 ملفات كحد أقصى في الرسالة الواحدة.",
+    micPermissionError: "تعذّر الوصول إلى الميكروفون أو أن التسجيل غير مدعوم في هذا المتصفح.",
     starterPrompts: [
       "أضف قاعدة اتفاق: أجب دائماً باختصار ووضوح في نقاط.",
       "احفظ أمراً باسم (خطة اليوم) يرتّب مهامي حسب الأولوية.",
@@ -351,6 +396,18 @@ export const COPY: Record<AppLang, AppCopy> = {
     chatThinking: "Réflexion en cours...",
     sourcesLabel: "Sources",
     openAction: "Ouvrir",
+    attachFileBtn: "Fichier / Image",
+    recordVoiceBtn: "Message vocal",
+    stopRecordingBtn: "Terminer",
+    cancelRecordingBtn: "Annuler",
+    recordingActive: "Enregistrement audio...",
+    removeAttachment: "Retirer",
+    voiceClipLabel: "Message vocal",
+    webSearchBtn: "Recherche web",
+    attachmentTooLarge: "Fichier trop volumineux (max 2,8 Mo par pièce jointe).",
+    attachmentUnsupported: "Format non pris en charge (images, audio, PDF ou fichiers texte).",
+    attachmentLimitReached: "Maximum 3 pièces jointes par message.",
+    micPermissionError: "Accès au microphone refusé ou non pris en charge par ce navigateur.",
     starterPrompts: [
       "Ajoute une règle : réponds toujours de façon claire et concise en points.",
       "Enregistre une commande (Plan du jour) qui classe mes tâches par priorité.",
