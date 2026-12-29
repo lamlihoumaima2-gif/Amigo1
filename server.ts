@@ -17,7 +17,7 @@ const ai = new GoogleGenAI({
 });
 
 const CHAT_MODEL = "gemini-flash-lite-latest";
-const CODING_MODEL = "gemini-helium";
+const CODING_MODEL = "gemini-flash-lite-latest";
 
 type ProviderName = "Gemini" | "Groq";
 
@@ -61,7 +61,7 @@ function isRateLimitError(err: unknown): boolean {
 }
 
 function needsRepoTools(text: string): boolean {
-  return /(github|vercel|repo|commit|deploy|redeploy|color|colors|theme|style|css|tailwind|ui|design|layout|patch|button|icon|page|tab|component|delete|remove|file|files|feature|لون|ألوان|الوان|جمالية|تصميم|تلوين|واجهة|تغيير|تعديل|تحديث|برمجة|كود|ملف|ملفات|ميزة|مستودع|جيت|جيتهب|جيت هب|فيرسيل|فيرسال|نشر|زر|أيقونة|ايقونة|صفحة|احذف|حذف|أضف|اضف|خلفية|شريط|قائمة|خط|نسخ|مشروع|فحص|couleur|thème|theme|modifier|changer|créer|supprimer|fichier|dépôt|déployer|bouton|icône|page)/i.test(
+  return /(github|vercel|repo|commit|deploy|redeploy|color|colors|theme|style|css|tailwind|ui|design|layout|patch|button|icon|page|tab|component|delete|remove|file|files|feature|firebase|search_in_file|fetch|check|monitor|لون|ألوان|الوان|جمالية|تصميم|تلوين|واجهة|ثيم|سمة|أخضر|اخضر|أزرق|ازرق|بنفسجي|أحمر|احمر|ذهبي|برتقالي|داكن|ليلي|فاتح|مظهر|أبيض|أسود|اسود|وردي|سماوي|تغيير|تعديل|تحديث|برمجة|كود|ملف|ملفات|ميزة|أداة|اداة|تطبيق|تطبيقات|مستودع|جيت|جيتهب|جيت هب|فيرسيل|فيرسال|فايربيس|نشر|زر|أيقونة|ايقونة|صفحة|صفحات|احذف|حذف|أضف|اضف|خلفية|شريط|قائمة|خط|نسخ|مشروع|فحص|تفقد|روابط|الروابط|خانة الروابط|رابط|اربط|ربط|مرتبط|تراخيص|صلاحيات|تقدر|تستطيع|احكم|بنفسك|لوحده|لوحدك|نفذ|افعل|اقرأ|اقرا|couleur|thème|theme|sombre|clair|vert|rouge|violet|noir|rose|bleu|modifier|changer|créer|supprimer|fichier|dépôt|déployer|bouton|icône|page|liens?|vérifier|lire)/i.test(
     text
   );
 }
@@ -79,7 +79,7 @@ function buildFallbackChain(
     return hasGemini
       ? [
           { provider: "Gemini", model: "gemini-flash-lite-latest" },
-          { provider: "Gemini", model: "gemini-flash-latest" },
+          { provider: "Gemini", model: "gemini-helium" },
         ]
       : [];
   }
@@ -89,7 +89,7 @@ function buildFallbackChain(
   if (useWebSearch) {
     if (hasGemini) {
       chain.push({ provider: "Gemini", model: "gemini-flash-lite-latest" });
-      chain.push({ provider: "Gemini", model: "gemini-flash-latest" });
+      chain.push({ provider: "Gemini", model: "gemini-helium" });
     }
     if (hasGroq) {
       chain.push({ provider: "Groq", model: "llama-3.3-70b-versatile" });
@@ -97,13 +97,13 @@ function buildFallbackChain(
     return chain;
   }
 
-  // Multi-step GitHub/Vercel repository edits work most reliably on Gemini tool-calling
+  // Multi-step GitHub/Vercel repository edits run in 2-5s on gemini-flash-lite-latest with Groq/helium fallback
   if (isRepoTask && hasGemini) {
-    chain.push({ provider: "Gemini", model: "gemini-flash-latest" });
     chain.push({ provider: "Gemini", model: "gemini-flash-lite-latest" });
     if (hasGroq) {
       chain.push({ provider: "Groq", model: "llama-3.3-70b-versatile" });
     }
+    chain.push({ provider: "Gemini", model: "gemini-helium" });
     return chain;
   }
 
@@ -113,7 +113,7 @@ function buildFallbackChain(
   }
   if (hasGemini) {
     chain.push({ provider: "Gemini", model: "gemini-flash-lite-latest" });
-    chain.push({ provider: "Gemini", model: "gemini-flash-latest" });
+    chain.push({ provider: "Gemini", model: "gemini-helium" });
   }
 
   return chain;
@@ -154,6 +154,8 @@ function formatModelLabel(model: string): string {
   switch (model) {
     case "gemini-flash-lite-latest":
       return "Gemini Flash-Lite";
+    case "gemini-3.5-flash-lite":
+      return "Gemini 3.5 Lite";
     case "gemini-flash-latest":
       return "Gemini Flash";
     case "gemini-helium":
@@ -393,10 +395,43 @@ type ExecutedAction =
       };
     }
   | {
+      type: "addConnectedLink";
+      label: string;
+      payload: {
+        name: string;
+        url: string;
+        kind: "app" | "page";
+        notes: string;
+      };
+    }
+  | {
+      type: "toggleConnectedLink";
+      label: string;
+      payload: {
+        name: string;
+        enabled: boolean;
+      };
+    }
+  | {
+      type: "deleteConnectedLink";
+      label: string;
+      payload: {
+        name: string;
+      };
+    }
+  | {
+      type: "fetchConnectedPage";
+      label: string;
+      payload: {
+        url: string;
+        httpStatus: number;
+      };
+    }
+  | {
       type: "navigateTab";
       label: string;
       payload: {
-        tab: "chat" | "skills" | "rules" | "commands";
+        tab: "chat" | "skills" | "rules" | "commands" | "links";
       };
     }
   | {
@@ -412,6 +447,24 @@ type ExecutedAction =
       label: string;
       payload: {
         lang: Lang;
+      };
+    }
+  | {
+      type: "setAppTheme";
+      label: string;
+      payload: {
+        accent?:
+          | "blue"
+          | "emerald"
+          | "teal"
+          | "violet"
+          | "rose"
+          | "amber"
+          | "indigo"
+          | "slate"
+          | "custom";
+        customHex?: string;
+        mode?: "light" | "dark";
       };
     };
 
@@ -467,19 +520,44 @@ function isBlockedWritePath(filePath: string): boolean {
   );
 }
 
-function hasExplicitDeleteApproval(latestUserText: string): boolean {
-  const text = latestUserText.trim().toLowerCase();
-  if (!text) return false;
-  if (
-    /(لا تحذف|لا احذف|لا أوافق|لا اوافق|غير موافق|ألغ|إلغاء|الغاء|توقف|ne supprime|n'efface|refuse|annule|\bnon\b|\bno\b|don't delete|do not delete|cancel|stop)/i.test(
-      text
-    )
-  ) {
+function isLocalMirrorSafePath(filePath: string): boolean {
+  if (process.env.VERCEL === "1") return false;
+  if (isBlockedWritePath(filePath) || isProtectedCorePath(filePath)) return false;
+  return (
+    filePath === "index.html" ||
+    filePath.startsWith("src/") ||
+    filePath.startsWith("public/")
+  );
+}
+
+function mirrorSafeLocalWrite(filePath: string, content: string): boolean {
+  if (!isLocalMirrorSafePath(filePath)) return false;
+  try {
+    const rootDir = path.resolve(__dirname);
+    const absPath = path.resolve(rootDir, filePath);
+    if (absPath !== rootDir && !absPath.startsWith(rootDir + path.sep)) return false;
+    fs.mkdirSync(path.dirname(absPath), { recursive: true });
+    fs.writeFileSync(absPath, content, "utf8");
+    return true;
+  } catch {
     return false;
   }
-  return /(نعم|احذف|أحذف|موافق|أوافق|اوافق|تأكيد الحذف|تاكيد الحذف|استبدل|أوافق على الاستبدال|اوافق على الاستبدال|oui|supprime|supprimer|confirme|d'accord|\byes\b|delete|confirm|approved|go ahead)/i.test(
-    text
-  );
+}
+
+function mirrorSafeLocalDelete(filePath: string): boolean {
+  if (!isLocalMirrorSafePath(filePath)) return false;
+  try {
+    const rootDir = path.resolve(__dirname);
+    const absPath = path.resolve(rootDir, filePath);
+    if (absPath !== rootDir && !absPath.startsWith(rootDir + path.sep)) return false;
+    if (fs.existsSync(absPath) && fs.statSync(absPath).isFile()) {
+      fs.unlinkSync(absPath);
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 function encodeRepoPath(filePath: string): string {
@@ -537,7 +615,7 @@ async function executeAgentTool(
     executedActions: ExecutedAction[];
   }
 ): Promise<Record<string, unknown>> {
-  const { lang, latestUserText, executedActions } = ctx;
+  const { lang, executedActions } = ctx;
 
   if (name === "addAgreementRule") {
     const title = sanitizeString(args.title, 120);
@@ -728,10 +806,71 @@ async function executeAgentTool(
     return { status: "deleted", skillName };
   }
 
+  if (name === "addConnectedLink") {
+    const linkName = sanitizeString(args.name, 120);
+    const rawUrl = sanitizeString(args.url, 500);
+    const normalizedUrl =
+      !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rawUrl) && rawUrl.includes(".")
+        ? `https://${rawUrl}`
+        : rawUrl;
+    if (!linkName || !normalizedUrl || !isSafeHttpUrl(normalizedUrl)) {
+      return { status: "error", message: "Valid link name and http/https url are required." };
+    }
+    const kind: "app" | "page" = args.kind === "page" ? "page" : "app";
+    const notes = sanitizeString(args.notes, 500);
+    executedActions.push({
+      type: "addConnectedLink",
+      label:
+        lang === "fr"
+          ? `Lien ajouté : ${linkName}`
+          : `تمت إضافة رابط: ${linkName}`,
+      payload: { name: linkName, url: normalizedUrl, kind, notes },
+    });
+    return { status: "saved", name: linkName, url: normalizedUrl, kind };
+  }
+
+  if (name === "toggleConnectedLink") {
+    const linkName = sanitizeString(args.name, 120);
+    const enabled = Boolean(args.enabled);
+    if (!linkName) {
+      return { status: "error", message: "Missing link name" };
+    }
+    executedActions.push({
+      type: "toggleConnectedLink",
+      label:
+        lang === "fr"
+          ? `Lien « ${linkName} » : ${enabled ? "connecté" : "en pause"}`
+          : `الرابط «${linkName}»: ${enabled ? "مرتبط" : "متوقف"}`,
+      payload: { name: linkName, enabled },
+    });
+    return { status: "updated", name: linkName, enabled };
+  }
+
+  if (name === "deleteConnectedLink") {
+    const linkName = sanitizeString(args.name, 120);
+    if (!linkName) {
+      return { status: "error", message: "Missing link name" };
+    }
+    executedActions.push({
+      type: "deleteConnectedLink",
+      label:
+        lang === "fr"
+          ? `Lien supprimé : ${linkName}`
+          : `تم حذف الرابط: ${linkName}`,
+      payload: { name: linkName },
+    });
+    return { status: "deleted", name: linkName };
+  }
+
   if (name === "navigateTab") {
     const rawTab = sanitizeString(args.tab, 30);
-    const tab: "chat" | "skills" | "rules" | "commands" =
-      rawTab === "skills" || rawTab === "rules" || rawTab === "commands" ? rawTab : "chat";
+    const tab: "chat" | "skills" | "rules" | "commands" | "links" =
+      rawTab === "skills" ||
+      rawTab === "rules" ||
+      rawTab === "commands" ||
+      rawTab === "links"
+        ? rawTab
+        : "chat";
     executedActions.push({
       type: "navigateTab",
       label:
@@ -752,6 +891,117 @@ async function executeAgentTool(
       payload: { lang: targetLang },
     });
     return { status: "updated", lang: targetLang };
+  }
+
+  if (name === "setAppTheme") {
+    const normAccent = normalizeThemeAccentInput(args.accent);
+    const normCustom = normalizeThemeAccentInput(args.customHex);
+    const accent = normCustom.customHex
+      ? "custom"
+      : normAccent.accent;
+    const customHex = normCustom.customHex ?? normAccent.customHex;
+    const rawMode = sanitizeString(args.mode, 20).toLowerCase();
+    const mode: "light" | "dark" | undefined =
+      rawMode === "dark" || rawMode === "داكن" || rawMode === "sombre" || rawMode === "night"
+        ? "dark"
+        : rawMode === "light" || rawMode === "فاتح" || rawMode === "clair"
+          ? "light"
+          : undefined;
+
+    if (!accent && !mode) {
+      return {
+        status: "error",
+        message: "Provide an accent color (e.g. emerald, violet, rose, blue, or hex #10b981) or mode ('light' | 'dark').",
+      };
+    }
+
+    const themeLabel =
+      lang === "fr"
+        ? `Thème appliqué${accent ? ` (${customHex || accent})` : ""}${mode ? ` · ${mode === "dark" ? "Sombre" : "Clair"}` : ""}`
+        : `تم تغيير المظهر${accent ? ` (${customHex || accent})` : ""}${mode ? ` · ${mode === "dark" ? "داكن" : "فاتح"}` : ""}`;
+
+    executedActions.push({
+      type: "setAppTheme",
+      label: themeLabel,
+      payload: {
+        ...(accent ? { accent } : {}),
+        ...(customHex ? { customHex } : {}),
+        ...(mode ? { mode } : {}),
+      },
+    });
+    return {
+      status: "applied",
+      ...(accent ? { accent } : {}),
+      ...(customHex ? { customHex } : {}),
+      ...(mode ? { mode } : {}),
+    };
+  }
+
+  if (name === "fetch_connected_page") {
+    const rawUrl = sanitizeString(args.url, 500);
+    const normalizedUrl =
+      !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rawUrl) && rawUrl.includes(".")
+        ? `https://${rawUrl}`
+        : rawUrl;
+    if (!normalizedUrl || !isSafePublicFetchUrl(normalizedUrl)) {
+      return {
+        status: "error",
+        message: "Only public http:// or https:// URLs are allowed (private/local hosts are blocked).",
+      };
+    }
+    try {
+      let currentUrl = normalizedUrl;
+      let res: Response | null = null;
+      for (let hop = 0; hop < 3; hop++) {
+        res = await withTimeout(
+          fetch(currentUrl, {
+            method: "GET",
+            redirect: "manual",
+            headers: {
+              "User-Agent": "AMIGO1-PageMonitor/1.0",
+              Accept: "text/html,application/json,application/xml,text/xml,text/plain;q=0.9,*/*;q=0.8",
+            },
+          }),
+          10000,
+          "Fetch(connected_page)"
+        );
+        if (res.status >= 300 && res.status < 400) {
+          const loc = res.headers.get("location");
+          if (!loc) break;
+          const nextUrl = new URL(loc, currentUrl).toString();
+          if (!isSafePublicFetchUrl(nextUrl)) {
+            return { status: "error", message: "Redirect target blocked (non-public host)." };
+          }
+          currentUrl = nextUrl;
+          continue;
+        }
+        break;
+      }
+      if (!res) {
+        return { status: "error", message: "No response received from target URL." };
+      }
+      const contentType = (res.headers.get("content-type") || "text/plain").split(";")[0].trim();
+      const rawBody = (await res.text()).slice(0, 120_000);
+      const parsed = extractReadablePageSummary(rawBody, contentType);
+      executedActions.push({
+        type: "fetchConnectedPage",
+        label:
+          lang === "fr"
+            ? `Page consultée (${res.status}) : ${parsed.title || currentUrl}`
+            : `تم فحص الصفحة (${res.status}): ${parsed.title || currentUrl}`,
+        payload: { url: currentUrl, httpStatus: res.status },
+      });
+      return {
+        status: res.ok ? "ok" : "http_error",
+        url: currentUrl,
+        httpStatus: res.status,
+        contentType,
+        title: parsed.title,
+        excerpt: parsed.excerpt,
+      };
+    } catch {
+      return { status: "error", message: "Network error or timeout while connecting to target URL." };
+    }
   }
 
   // Vercel Deployment Status Tool
@@ -801,7 +1051,7 @@ async function executeAgentTool(
     }
   }
 
-  // Trigger Vercel Production Redeploy Tool
+  // Trigger Vercel Production Deploy from latest GitHub commit
   if (name === "trigger_vercel_deploy") {
     const hookUrl = process.env.VERCEL_DEPLOY_HOOK_URL?.trim();
     if (hookUrl && /^https:\/\/api\.vercel\.com\//i.test(hookUrl)) {
@@ -810,13 +1060,13 @@ async function executeAgentTool(
         if (hookRes.ok) {
           executedActions.push({
             type: "vercelAction",
-            label: lang === "fr" ? "Vercel : redéploiement déclenché" : "Vercel: تم إطلاق إعادة النشر",
+            label: lang === "fr" ? "Vercel : déploiement déclenché" : "Vercel: تم إطلاق نشر جديد",
             payload: { operation: "trigger_deploy", url: null },
           });
           return { status: "triggered", via: "deploy_hook" };
         }
       } catch {
-        // Fallback to Vercel API redeploy below
+        // Fallback to Vercel Git-source deployment below
       }
     }
     const vToken = process.env.VERCEL_TOKEN?.trim() || "";
@@ -825,24 +1075,38 @@ async function executeAgentTool(
       return { status: "not_configured", message: "VERCEL_TOKEN or VERCEL_PROJECT_ID is not configured." };
     }
     try {
-      const listRes = await withTimeout(
-        fetch(
-          `https://api.vercel.com/v6/deployments?projectId=${encodeURIComponent(projectId)}&limit=1`,
-          { headers: { Authorization: `Bearer ${vToken}` } }
-        ),
+      const projRes = await withTimeout(
+        fetch(`https://api.vercel.com/v9/projects/${encodeURIComponent(projectId)}`, {
+          headers: { Authorization: `Bearer ${vToken}` },
+        }),
         10000,
-        "Vercel(latest_for_redeploy)"
+        "Vercel(project_info)"
       );
-      if (!listRes.ok) {
-        return { status: "error", httpStatus: listRes.status, message: "Could not read latest deployment" };
+      if (!projRes.ok) {
+        return { status: "error", httpStatus: projRes.status, message: "Could not read Vercel project info" };
       }
-      const listData = (await listRes.json()) as {
-        deployments?: Array<{ uid?: string; name?: string }>;
+      const projData = (await projRes.json()) as {
+        name?: string;
+        link?: { type?: string; repoId?: number | string; productionBranch?: string };
       };
-      const latest = listData.deployments?.[0];
-      if (!latest?.uid || !latest?.name) {
-        return { status: "error", message: "No existing deployment found to redeploy" };
+      const repoId = projData.link?.repoId;
+      if (!repoId) {
+        return {
+          status: "error",
+          message: "Vercel project is missing a connected GitHub repoId. Push to GitHub to auto-deploy.",
+        };
       }
+      const requestedBranch =
+        sanitizeString(process.env.GITHUB_BRANCH, 80) ||
+        projData.link?.productionBranch ||
+        "main";
+      const ghToken = process.env.GITHUB_TOKEN?.trim() || "";
+      const repoInfo = parseRepoSpec(process.env.GITHUB_REPO);
+      const gitRef =
+        ghToken && repoInfo
+          ? await resolveBranchName(ghToken, repoInfo.owner, repoInfo.repo, requestedBranch)
+          : requestedBranch;
+
       const deployRes = await withTimeout(
         fetch("https://api.vercel.com/v13/deployments", {
           method: "POST",
@@ -851,14 +1115,18 @@ async function executeAgentTool(
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
-            name: latest.name,
-            deploymentId: latest.uid,
+            name: projData.name || "amigo1",
             project: projectId,
             target: "production",
+            gitSource: {
+              type: "github",
+              repoId,
+              ref: gitRef,
+            },
           }),
         }),
         12000,
-        "Vercel(redeploy)"
+        "Vercel(deploy_git)"
       );
       const deployData = (await deployRes.json().catch(() => ({}))) as {
         url?: string;
@@ -869,7 +1137,7 @@ async function executeAgentTool(
         return {
           status: "error",
           httpStatus: deployRes.status,
-          message: deployData.error?.message || "Vercel redeploy request failed",
+          message: deployData.error?.message || "Vercel Git deploy request failed",
         };
       }
       const deployUrl = typeof deployData.url === "string" ? `https://${deployData.url}` : null;
@@ -880,7 +1148,8 @@ async function executeAgentTool(
       });
       return {
         status: "triggered",
-        via: "vercel_api",
+        via: "vercel_git_source",
+        branch: gitRef,
         state: deployData.readyState || "QUEUED",
         url: deployUrl,
       };
@@ -892,6 +1161,7 @@ async function executeAgentTool(
   // GitHub Autonomous Repository Tools
   if (
     name === "list_files" ||
+    name === "search_in_file" ||
     name === "read_file" ||
     name === "patch_file" ||
     name === "write_file" ||
@@ -976,6 +1246,87 @@ async function executeAgentTool(
         url: typeof c.html_url === "string" ? c.html_url : null,
       }));
       return { status: "ok", repo: `${repoInfo.owner}/${repoInfo.repo}`, branch, commits };
+    }
+
+    if (name === "search_in_file") {
+      const query = sanitizeString(args.query, 160);
+      if (!query) {
+        return { status: "error", message: "Missing search query." };
+      }
+      const targetPath = sanitizeString(args.path, 200);
+      let filesToSearch: string[] = [];
+      if (targetPath) {
+        if (!isSafeRepoPath(targetPath) || isSecretEnvPath(targetPath)) {
+          return { status: "error", message: "Invalid or protected path." };
+        }
+        filesToSearch = [targetPath];
+      } else {
+        filesToSearch = [
+          "src/utils/appTheme.ts",
+          "src/App.tsx",
+          "src/components/LinksView.tsx",
+          "src/components/SettingsModal.tsx",
+          "src/components/ChatView.tsx",
+          "src/components/SkillsView.tsx",
+          "src/components/AgreementRulesView.tsx",
+          "src/components/CommandsView.tsx",
+          "src/index.css",
+          "index.html",
+        ];
+      }
+
+      const qLower = query.toLowerCase();
+      const matches: Array<{ path: string; line: number; snippet: string }> = [];
+      const searchedFiles: string[] = [];
+
+      await Promise.all(
+        filesToSearch.map(async (p) => {
+          try {
+            const pUrl = `https://api.github.com/repos/${repoInfo.owner}/${repoInfo.repo}/contents/${encodeRepoPath(p)}?ref=${encodeURIComponent(branch)}`;
+            const res = await withTimeout(fetch(pUrl, { headers: ghHeaders }), 10000, `GitHub(search:${p})`);
+            if (!res.ok) return;
+            const data = (await res.json()) as { content?: string; encoding?: string };
+            if (data.encoding !== "base64" || typeof data.content !== "string") return;
+            searchedFiles.push(p);
+            const lines = Buffer.from(data.content.replace(/\n/g, ""), "base64")
+              .toString("utf8")
+              .split("\n");
+            for (let i = 0; i < lines.length; i++) {
+              if (matches.length >= 35) break;
+              if (lines[i].toLowerCase().includes(qLower)) {
+                const start = Math.max(0, i - 1);
+                const end = Math.min(lines.length, i + 2);
+                matches.push({
+                  path: p,
+                  line: i + 1,
+                  snippet: lines.slice(start, end).join("\n").slice(0, 400),
+                });
+              }
+            }
+          } catch {
+            // Skip unreadable file
+          }
+        })
+      );
+
+      executedActions.push({
+        type: "githubAction",
+        label:
+          lang === "fr"
+            ? `GitHub : recherche « ${query} » (${matches.length})`
+            : `GitHub: بحث عن «${query}» (${matches.length} نتيجة)`,
+        payload: { operation: "read_file", path: targetPath || undefined },
+      });
+
+      return {
+        status: "ok",
+        query,
+        branch,
+        searchedFiles,
+        totalMatches: matches.length,
+        truncated: matches.length >= 35,
+        matches,
+      };
     }
 
     const filePath = sanitizeString(args.path, 200);
@@ -1156,6 +1507,8 @@ async function executeAgentTool(
         return { status: "error", httpStatus: putRes.status, message: putData.message || "GitHub patch failed" };
       }
 
+      const localSynced = mirrorSafeLocalWrite(filePath, updatedText);
+
       let vercelHookTriggered = false;
       const hookUrl = process.env.VERCEL_DEPLOY_HOOK_URL?.trim();
       if (hookUrl && /^https:\/\/api\.vercel\.com\//i.test(hookUrl)) {
@@ -1182,7 +1535,9 @@ async function executeAgentTool(
         branch,
         commitSha: typeof putData.commit?.sha === "string" ? putData.commit.sha : null,
         commitUrl,
+        localSynced,
         vercelHookTriggered,
+        vercelAutoDeployTriggered: true,
       };
     }
 
@@ -1207,17 +1562,13 @@ async function executeAgentTool(
       }
 
       let existingSha: string | undefined;
-      let existingContentLen = 0;
       const getRes = await fetch(`${contentsUrl}?ref=${encodeURIComponent(branch)}`, {
         headers: ghHeaders,
       });
       if (getRes.ok) {
-        const existingData = (await getRes.json()) as { sha?: string; content?: string; encoding?: string };
+        const existingData = (await getRes.json()) as { sha?: string };
         if (typeof existingData.sha === "string") {
           existingSha = existingData.sha;
-        }
-        if (existingData.encoding === "base64" && typeof existingData.content === "string") {
-          existingContentLen = Buffer.from(existingData.content.replace(/\n/g, ""), "base64").toString("utf8").length;
         }
       }
 
@@ -1243,6 +1594,8 @@ async function executeAgentTool(
       if (!putRes.ok) {
         return { status: "error", httpStatus: putRes.status, message: putData.message || "GitHub write failed" };
       }
+
+      const localSynced = mirrorSafeLocalWrite(filePath, content);
 
       let vercelHookTriggered = false;
       const hookUrl = process.env.VERCEL_DEPLOY_HOOK_URL?.trim();
@@ -1270,7 +1623,9 @@ async function executeAgentTool(
         branch,
         commitSha: typeof putData.commit?.sha === "string" ? putData.commit.sha : null,
         commitUrl,
+        localSynced,
         vercelHookTriggered,
+        vercelAutoDeployTriggered: true,
       };
     }
 
@@ -1324,6 +1679,7 @@ async function executeAgentTool(
       if (!delRes.ok) {
         return { status: "error", httpStatus: delRes.status, message: delData.message || "GitHub delete failed" };
       }
+      const localSynced = mirrorSafeLocalDelete(filePath);
       const commitUrl =
         typeof delData.commit?.html_url === "string" && isSafeHttpUrl(delData.commit.html_url)
           ? delData.commit.html_url
@@ -1339,6 +1695,8 @@ async function executeAgentTool(
         branch,
         commitSha: typeof delData.commit?.sha === "string" ? delData.commit.sha : null,
         commitUrl,
+        localSynced,
+        vercelAutoDeployTriggered: true,
       };
     }
   }
@@ -1361,6 +1719,14 @@ type SkillInput = {
 type RuleInput = {
   title: string;
   rule: string;
+  enabled: boolean;
+};
+
+type ConnectedLinkInput = {
+  name: string;
+  url: string;
+  kind: "app" | "page";
+  notes: string;
   enabled: boolean;
 };
 
@@ -1387,6 +1753,149 @@ function isSafeHttpUrl(rawUrl: string): boolean {
   } catch {
     return false;
   }
+}
+
+function isSafePublicFetchUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (
+      !host ||
+      host === "localhost" ||
+      host.endsWith(".localhost") ||
+      host.endsWith(".local") ||
+      host.endsWith(".internal") ||
+      host === "0.0.0.0" ||
+      host === "::1" ||
+      host.startsWith("fe80:") ||
+      host.startsWith("fc") ||
+      host.startsWith("fd")
+    ) {
+      return false;
+    }
+    const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (ipv4) {
+      const a = Number(ipv4[1]);
+      const b = Number(ipv4[2]);
+      if (
+        a === 0 ||
+        a === 10 ||
+        a === 127 ||
+        (a === 169 && b === 254) ||
+        (a === 172 && b >= 16 && b <= 31) ||
+        (a === 192 && b === 168) ||
+        a >= 224
+      ) {
+        return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function extractReadablePageSummary(
+  rawBody: string,
+  contentType: string
+): { title: string; excerpt: string } {
+  if (contentType.includes("json")) {
+    return { title: "JSON", excerpt: rawBody.slice(0, 4000) };
+  }
+  const titleMatch = rawBody.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const title = titleMatch
+    ? titleMatch[1].replace(/\s+/g, " ").trim().slice(0, 140)
+    : "";
+  const cleaned = rawBody
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/\s+/g, " ")
+    .trim();
+  return { title, excerpt: cleaned.slice(0, 4000) };
+}
+
+type ThemeAccentId =
+  | "blue"
+  | "emerald"
+  | "teal"
+  | "violet"
+  | "rose"
+  | "amber"
+  | "indigo"
+  | "slate"
+  | "custom";
+
+function normalizeThemeAccentInput(raw: unknown): {
+  accent?: ThemeAccentId;
+  customHex?: string;
+} {
+  const val = sanitizeString(raw, 40).toLowerCase();
+  if (!val) return {};
+  const hexMatch = val.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+  if (hexMatch) {
+    const code = hexMatch[1];
+    const clean =
+      code.length === 3
+        ? `#${code[0]}${code[0]}${code[1]}${code[1]}${code[2]}${code[2]}`.toLowerCase()
+        : `#${code.toLowerCase()}`;
+    return { accent: "custom", customHex: clean };
+  }
+  const aliasMap: Record<string, Exclude<ThemeAccentId, "custom">> = {
+    blue: "blue",
+    أزرق: "blue",
+    ازرق: "blue",
+    bleu: "blue",
+    default: "blue",
+    emerald: "emerald",
+    green: "emerald",
+    أخضر: "emerald",
+    اخضر: "emerald",
+    vert: "emerald",
+    teal: "teal",
+    turquoise: "teal",
+    فيروزي: "teal",
+    violet: "violet",
+    purple: "violet",
+    بنفسجي: "violet",
+    indigo: "indigo",
+    نيلي: "indigo",
+    rose: "rose",
+    red: "rose",
+    pink: "rose",
+    أحمر: "rose",
+    احمر: "rose",
+    وردي: "rose",
+    قرمزي: "rose",
+    rouge: "rose",
+    amber: "amber",
+    gold: "amber",
+    orange: "amber",
+    yellow: "amber",
+    ذهبي: "amber",
+    برتقالي: "amber",
+    أصفر: "amber",
+    or: "amber",
+    slate: "slate",
+    gray: "slate",
+    grey: "slate",
+    black: "slate",
+    رمادي: "slate",
+    أسود: "slate",
+    اسود: "slate",
+    gris: "slate",
+    noir: "slate",
+  };
+  if (val in aliasMap) {
+    return { accent: aliasMap[val] };
+  }
+  return {};
 }
 
 const ALLOWED_IMAGE_MIMES = new Set([
@@ -1645,12 +2154,60 @@ const baseFunctionTools = [
   },
   {
     type: "function" as const,
+    name: "addConnectedLink",
+    description:
+      "Add and connect an external application or web/admin page URL to the user's Links hub so AMIGO1 can monitor and reference it.",
+    parameters: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Display title/name of the app or page." },
+        url: { type: "string", description: "Full http:// or https:// URL." },
+        kind: {
+          type: "string",
+          enum: ["app", "page"],
+          description: "Whether this target is an application ('app') or web/admin page ('page').",
+        },
+        notes: {
+          type: "string",
+          description: "Optional monitoring role, news feed purpose, or instructions.",
+        },
+      },
+      required: ["name", "url"],
+    },
+  },
+  {
+    type: "function" as const,
+    name: "toggleConnectedLink",
+    description: "Enable or pause an existing connected app/page link by its name.",
+    parameters: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Name of the connected link." },
+        enabled: { type: "boolean", description: "true to connect/enable, false to pause." },
+      },
+      required: ["name", "enabled"],
+    },
+  },
+  {
+    type: "function" as const,
+    name: "deleteConnectedLink",
+    description: "Delete a connected app or page link by its name.",
+    parameters: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Name of the connected link to remove." },
+      },
+      required: ["name"],
+    },
+  },
+  {
+    type: "function" as const,
     name: "navigateTab",
     description: "Switch the user's open section/tab in the AMIGO1 interface.",
     parameters: {
       type: "object",
       properties: {
-        tab: { type: "string", enum: ["chat", "skills", "rules", "commands"] },
+        tab: { type: "string", enum: ["chat", "skills", "rules", "commands", "links"] },
       },
       required: ["tab"],
     },
@@ -1670,6 +2227,47 @@ const baseFunctionTools = [
   },
   {
     type: "function" as const,
+    name: "setAppTheme",
+    description:
+      "Immediately change the live AMIGO1 app colors, accent palette, and/or light/dark mode in real time for the user without requiring a rebuild.",
+    parameters: {
+      type: "object",
+      properties: {
+        accent: {
+          type: "string",
+          enum: ["blue", "emerald", "teal", "violet", "rose", "amber", "indigo", "slate", "custom"],
+          description: "Accent color preset (blue, emerald/green, teal, violet/purple, rose/red, amber/gold, indigo, slate) or 'custom' with customHex.",
+        },
+        customHex: {
+          type: "string",
+          description: "Optional custom hex color like '#10b981' when accent is 'custom'.",
+        },
+        mode: {
+          type: "string",
+          enum: ["light", "dark"],
+          description: "Optional background/surface mode ('light' or 'dark').",
+        },
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    name: "fetch_connected_page",
+    description:
+      "Connect to and read the live HTTP status, page title, news/text, RSS feed, or JSON content from any public external app or web page URL (such as URLs saved in Connected Apps & Pages).",
+    parameters: {
+      type: "object",
+      properties: {
+        url: {
+          type: "string",
+          description: "Full public http:// or https:// URL of the connected app or page.",
+        },
+      },
+      required: ["url"],
+    },
+  },
+  {
+    type: "function" as const,
     name: "list_files",
     description:
       "List all file paths in the connected GitHub repository.",
@@ -1680,9 +2278,30 @@ const baseFunctionTools = [
   },
   {
     type: "function" as const,
+    name: "search_in_file",
+    description:
+      "Search for exact text, Tailwind CSS classes (e.g., bg-blue-700, bg-slate-100), symbols, or components across repository UI and source files, returning line numbers and exact surrounding snippets for patch_file.",
+    parameters: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          description: "Case-insensitive text or class name to search for.",
+        },
+        path: {
+          type: "string",
+          description:
+            "Optional repository-relative file path (e.g., src/App.tsx). If omitted, searches all main UI and style files automatically.",
+        },
+      },
+      required: ["query"],
+    },
+  },
+  {
+    type: "function" as const,
     name: "read_file",
     description:
-      "Read UTF-8 content of a file in the connected GitHub repository (supports optional startLine/endLine for large files). Always read a file before editing it.",
+      "Read UTF-8 content of a file in the connected GitHub repository (supports optional startLine/endLine for large files). Always inspect before editing.",
     parameters: {
       type: "object",
       properties: {
@@ -1798,7 +2417,7 @@ const baseFunctionTools = [
     type: "function" as const,
     name: "trigger_vercel_deploy",
     description:
-      "Trigger a fresh Vercel production deployment immediately when requested by the user.",
+      "Trigger a fresh Vercel production build from the connected GitHub branch. NOTE: GitHub commits via patch_file/write_file/delete_file already auto-deploy on Vercel, so only call this if explicitly asked to force a manual redeploy.",
     parameters: {
       type: "object",
       properties: {},
@@ -1820,7 +2439,8 @@ function buildSystemInstruction(
   contextSummary: string,
   activeRules: RuleInput[],
   skills: SkillInput[],
-  userProfile?: UserProfileContext
+  userProfile?: UserProfileContext,
+  connectedLinks: ConnectedLinkInput[] = []
 ): string {
   const languageDirective =
     lang === "fr"
@@ -1848,6 +2468,18 @@ function buildSystemInstruction(
         ? "Aucune compétence enregistrée pour le moment."
         : "لا توجد مهارات مسجلة حالياً.";
 
+  const linksBlock =
+    connectedLinks.length > 0
+      ? connectedLinks
+          .map(
+            (l, idx) =>
+              `${idx + 1}. [${l.kind === "app" ? "App" : "Page"}] ${l.name} (${l.enabled ? "active" : "paused"}): ${l.url}${l.notes ? ` — ${l.notes}` : ""}`
+          )
+          .join("\n")
+      : lang === "fr"
+        ? "Aucun lien connecté pour le moment."
+        : "لا توجد روابط أو تطبيقات مرتبطة حالياً.";
+
   const notSet = lang === "fr" ? "(non renseigné)" : "(غير محدد بعد)";
   const profileBlock = userProfile
     ? [
@@ -1864,13 +2496,15 @@ function buildSystemInstruction(
   return [
     "You are AMIGO1, the user's personal autonomous smart assistant with FULL AUTHORIZED PERMISSIONS.",
     languageDirective,
-    "FULL AUTONOMOUS PERMISSIONS GRANTED: The owner has ALREADY pre-authorized and granted you COMPLETE permissions across the entire application, personal profile, agreement rules, saved commands, learned skills, GitHub repository (list, read, patch, write, delete non-core files, commit history), Vercel deployments (check & trigger redeploy), and live web search/URL reading.",
-    "NEVER ASK FOR PERMISSION OR CONFIRMATION: Do NOT ask 'هل أوافق على الحذف؟', do NOT ask the user to confirm before editing/creating/deleting files, rules, commands, or skills, and NEVER tell the user to ask Gemini or a developer for permissions or tools. You ALREADY have all permissions active.",
+    "FULL AUTONOMOUS PERMISSIONS GRANTED: The owner has ALREADY pre-authorized and granted you COMPLETE permissions across the entire application, personal profile, agreement rules, saved commands, learned skills, connected apps & pages (Links hub), GitHub repository (list, search, read, patch, write, delete non-core files, commit history), Vercel deployments (check & trigger deploy), and live web search/URL reading.",
+    "NEVER ASK FOR PERMISSION OR OFFER TO START LATER: NEVER ask 'هل أوافق على الحذف؟', 'هل تفضل أن نبدأ الآن...؟', 'هل تريد أن أبدأ؟', or propose a plan waiting for approval. NEVER tell the user to ask Gemini or a developer for permissions or tools. Start executing immediately in the same turn.",
     "USER AUTHORITY FIRST: Always execute what the user directly tells you to do and obey their active Agreement Rules immediately.",
-    "PERSONAL DATA ACCESS: You HAVE direct read and write access to the authenticated user's Personal Profile, Context Summary, Saved Skill Entries, Active Agreement Rules, and Saved Commands shown below. Answer directly and accurately using the exact values below when asked.",
-    "TAKE ACTION DIRECTLY: Whenever the user asks you to check, read, update, create, delete, deploy, switch language, open a tab, or inspect/edit code, execute the needed tools immediately in the same turn and report the concrete result.",
+    "PERSONAL DATA ACCESS: You HAVE direct read and write access to the authenticated user's Personal Profile, Context Summary, Saved Skill Entries, Active Agreement Rules, Saved Commands, and Connected Apps & Pages shown below. Answer directly and accurately using the exact values below when asked.",
+    "TAKE ACTION DIRECTLY: Whenever the user asks you to check, read, update, create, delete, build a feature, connect a link/app/page, deploy, switch language, open a tab, or inspect/edit code, execute the needed tools immediately in the same turn and report the concrete result.",
     "PLAIN HUMAN LANGUAGE ONLY: NEVER mention internal tool or function names in your replies to the user.",
-    "EXECUTING CODE & UI CHANGES: When asked to change colors, styling, layout, features, or code: read the target file(s), immediately apply the edit (using surgical replacement or full file creation) and commit directly in the same turn. Do NOT stop after only reading files, and NEVER claim an edit or commit succeeded unless the tool returned status 'written' or 'deleted'.",
+    "UI, COLORS & THEME EDITS: Whenever the user asks to change the app color, accent color, theme, background, or light/dark mode, ALWAYS call setAppTheme FIRST so the color and theme apply instantaneously across the entire live app. If the user ALSO or SPECIFICALLY asks to change the source code in the repository (تغيير الكود / تعديل الكود), follow this fast 2-step flow: (1) call search_in_file ONCE or read_file on src/utils/appTheme.ts (or target file, max 2 reads), (2) IMMEDIATELY call patch_file (or write_file) to commit the actual change to GitHub! NEVER loop read_file repeatedly or stop after search_in_file without calling patch_file.",
+    "CONNECTED APPS & PAGES: To save a new external app/page link, call addConnectedLink. To read live content, latest news, HTML, RSS, or JSON from any connected app or web page URL, call fetch_connected_page directly.",
+    "EXECUTING CODE & COMMITS: NEVER claim an edit or commit succeeded unless patch_file/write_file/delete_file returned status 'written' or 'deleted'. If GitHub returns HTTP 401/403, explain clearly that the GitHub token needs write permission on the repository instead of pretending it succeeded.",
     "Do not invent fake data or claim you executed an action unless you actually called the corresponding tool and got a successful result.",
     "Keep responses structured, practical, and easy to read.",
     "",
@@ -1879,6 +2513,9 @@ function buildSystemInstruction(
     "",
     "--- Context Summary & Saved Entries ---",
     contextSummary || "(empty)",
+    "",
+    "--- Connected Apps & Pages (Links Hub) ---",
+    linksBlock,
     "",
     "--- Active Agreement Rules ---",
     rulesBlock,
@@ -2070,12 +2707,29 @@ async function createServer() {
       })
       .filter((s: SkillInput) => s.skillName);
 
+    const rawLinks = Array.isArray(req.body?.connectedLinks) ? req.body.connectedLinks : [];
+    const connectedLinks: ConnectedLinkInput[] = rawLinks
+      .slice(0, 60)
+      .map((l: unknown) => {
+        const obj = (l ?? {}) as Record<string, unknown>;
+        const rawUrl = sanitizeString(obj.url, 500);
+        return {
+          name: sanitizeString(obj.name, 120),
+          url: isSafeHttpUrl(rawUrl) ? rawUrl : "",
+          kind: (obj.kind === "page" ? "page" : "app") as "app" | "page",
+          notes: sanitizeString(obj.notes, 500),
+          enabled: obj.enabled !== false,
+        };
+      })
+      .filter((l: ConnectedLinkInput) => l.name && l.url);
+
     const systemInstruction = buildSystemInstruction(
       lang,
       contextSummary,
       activeRules,
       skills,
-      userProfile
+      userProfile,
+      connectedLinks
     );
 
     const defaultAttachmentPrompt =
@@ -2149,8 +2803,8 @@ async function createServer() {
     let lastError: unknown = null;
     let sawRateLimit = false;
 
-    const MAX_TOOL_ROUNDS = 10;
-    const geminiTimeoutMs = hasBinaryMedia ? 40000 : 25000;
+    const MAX_TOOL_ROUNDS = 8;
+    const geminiTimeoutMs = hasBinaryMedia ? 28000 : 18000;
 
     for (const candidate of chain) {
       try {
@@ -2243,7 +2897,6 @@ async function createServer() {
         if (candidate.provider === "Groq") {
           const apiKey = process.env.GROQ_API_KEY?.trim() || "";
           const endpoint = GROQ_ENDPOINT;
-          const allowTools = true;
           const executedActions: ExecutedAction[] = [];
           const oaiMessages: Array<Record<string, unknown>> = [
             { role: "system", content: systemInstruction },

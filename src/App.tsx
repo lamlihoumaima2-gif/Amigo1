@@ -4,6 +4,7 @@ import {
   Bot,
   Cpu,
   Globe,
+  Link2,
   ScrollText,
   Settings,
   Terminal,
@@ -15,12 +16,21 @@ import { AuthOnboardingGate } from "./components/AuthOnboardingGate";
 import { ChatView } from "./components/ChatView";
 import { CommandsView } from "./components/CommandsView";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { LinksView } from "./components/LinksView";
 import { OfflineIndicator } from "./components/OfflineIndicator";
 import { SettingsModal } from "./components/SettingsModal";
 import { SkillsView } from "./components/SkillsView";
 import { SmartGuardGate } from "./components/SmartGuardGate";
 import { SmartGuardHeaderControl } from "./components/SmartGuardHeaderControl";
-import { saveUserProfileToFirestore, signOutUser } from "./firebase";
+import {
+  createConnectedLinkInFirestore,
+  deleteConnectedLinkInFirestore,
+  loadConnectedLinksFromFirestore,
+  normalizeSafeLinkUrl,
+  saveUserProfileToFirestore,
+  signOutUser,
+  updateConnectedLinkInFirestore,
+} from "./firebase";
 import { askAmigoAgent, fetchSystemKeysStatus } from "./services/amigoAgent";
 import {
   COPY,
@@ -30,6 +40,8 @@ import {
   type AppLang,
   type AppTab,
   type ChatMessage,
+  type ConnectedLink,
+  type ConnectedLinkKind,
   type ExecutedAction,
   type LearnedSkill,
   type SavedCommand,
@@ -43,6 +55,15 @@ import {
   saveAccountProfile,
   type AccountProfile,
 } from "./utils/smartGuardPin";
+import {
+  applyAppTheme,
+  loadAppTheme,
+  normalizeHexColor,
+  saveAppTheme,
+  type AppThemeConfig,
+  type ThemeAccentId,
+  type ThemeMode,
+} from "./utils/appTheme";
 import type { PreparedAttachment } from "./utils/chatAttachments";
 
 function readStorage<T>(key: string, fallback: T): T {
@@ -88,6 +109,9 @@ export default function App() {
     const saved = localStorage.getItem("amigo_lang");
     return saved === "fr" ? "fr" : "ar";
   });
+  const [appTheme, setAppTheme] = useState<AppThemeConfig>(() =>
+    loadAppTheme()
+  );
 
   const [activeTab, setActiveTab] = useState<AppTab>("chat");
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -121,6 +145,10 @@ export default function App() {
     readStorage<SkillEntry[]>("amigo_skill_entries", [])
   );
 
+  const [connectedLinks, setConnectedLinks] = useState<ConnectedLink[]>(() =>
+    readStorage<ConnectedLink[]>("amigo_connected_links", [])
+  );
+
   const [messages, setMessages] = useState<ChatMessage[]>(() => {
     const saved = readStorage<ChatMessage[]>("amigo_messages", []);
     if (Array.isArray(saved) && saved.length > 0) return saved;
@@ -141,6 +169,11 @@ export default function App() {
   }, [lang]);
 
   useEffect(() => {
+    applyAppTheme(appTheme);
+    saveAppTheme(appTheme);
+  }, [appTheme]);
+
+  useEffect(() => {
     localStorage.setItem(
       "amigo_agreement_rules",
       JSON.stringify(agreementRules)
@@ -158,6 +191,13 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem("amigo_skill_entries", JSON.stringify(skillEntries));
   }, [skillEntries]);
+
+  useEffect(() => {
+    localStorage.setItem(
+      "amigo_connected_links",
+      JSON.stringify(connectedLinks)
+    );
+  }, [connectedLinks]);
 
   useEffect(() => {
     try {
@@ -232,6 +272,23 @@ export default function App() {
       setProfileExistsInCloud(existsInCloud);
       saveAccountProfile(merged);
       setAccountProfile(merged);
+
+      void loadConnectedLinksFromFirestore(user)
+        .then((cloudLinks) => {
+          setConnectedLinks((localLinks) => {
+            const cloudIds = new Set(cloudLinks.map((c) => c.id));
+            const localOnly = localLinks.filter((l) => !cloudIds.has(l.id));
+            for (const unsynced of localOnly) {
+              void createConnectedLinkInFirestore(user, unsynced).catch(
+                () => {}
+              );
+            }
+            return [...cloudLinks, ...localOnly];
+          });
+        })
+        .catch(() => {
+          // Keep cached local links if Firestore fetch fails
+        });
     },
     []
   );
@@ -375,6 +432,94 @@ export default function App() {
     setSkillEntries((prev) => prev.filter((e) => e.id !== entryId));
   };
 
+  const addConnectedLink = (
+    name: string,
+    url: string,
+    kind: ConnectedLinkKind = "app",
+    notes = ""
+  ) => {
+    const safeUrl = normalizeSafeLinkUrl(url);
+    const trimmedName = name.trim().slice(0, 120);
+    if (!safeUrl || !trimmedName) return;
+    const item: ConnectedLink = {
+      id: `lnk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: trimmedName,
+      url: safeUrl,
+      kind: kind === "page" ? "page" : "app",
+      notes: notes.trim().slice(0, 500),
+      enabled: true,
+      date: formatDate(lang),
+    };
+    setConnectedLinks((prev) => [item, ...prev]);
+    if (firebaseUser) {
+      void createConnectedLinkInFirestore(firebaseUser, item).catch(() => {});
+    }
+  };
+
+  const updateConnectedLink = (
+    id: string,
+    name: string,
+    url: string,
+    kind: ConnectedLinkKind,
+    notes: string
+  ) => {
+    const safeUrl = normalizeSafeLinkUrl(url);
+    const trimmedName = name.trim().slice(0, 120);
+    if (!safeUrl || !trimmedName) return;
+    const normalizedKind: ConnectedLinkKind = kind === "page" ? "page" : "app";
+    const trimmedNotes = notes.trim().slice(0, 500);
+    const existing = connectedLinks.find((l) => l.id === id);
+    const enabled = existing ? existing.enabled : true;
+
+    setConnectedLinks((prev) =>
+      prev.map((l) =>
+        l.id === id
+          ? {
+              ...l,
+              name: trimmedName,
+              url: safeUrl,
+              kind: normalizedKind,
+              notes: trimmedNotes,
+            }
+          : l
+      )
+    );
+    if (firebaseUser) {
+      void updateConnectedLinkInFirestore(firebaseUser, id, {
+        name: trimmedName,
+        url: safeUrl,
+        kind: normalizedKind,
+        notes: trimmedNotes,
+        enabled,
+      }).catch(() => {});
+    }
+  };
+
+  const toggleConnectedLink = (id: string) => {
+    const target = connectedLinks.find((l) => l.id === id);
+    if (!target) return;
+    const nextEnabled = !target.enabled;
+    setConnectedLinks((prev) =>
+      prev.map((l) => (l.id === id ? { ...l, enabled: nextEnabled } : l))
+    );
+    if (firebaseUser) {
+      void updateConnectedLinkInFirestore(firebaseUser, id, {
+        name: target.name,
+        url: target.url,
+        kind: target.kind,
+        notes: target.notes,
+        enabled: nextEnabled,
+      }).catch(() => {});
+    }
+  };
+
+  const deleteConnectedLink = (id: string) => {
+    setConnectedLinks((prev) => prev.filter((l) => l.id !== id));
+    if (firebaseUser) {
+      void deleteConnectedLinkInFirestore(firebaseUser, id).catch(() => {});
+    }
+  };
+
   const buildUserProfileContext = (): AgentUserProfileContext => {
     const latestStored = loadAccountProfile();
     const guard = loadSmartGuardState();
@@ -458,12 +603,14 @@ export default function App() {
 
     return [
       `تاريخ اليوم: ${formatDate(lang)} ${formatTime()}`,
+      `المظهر الحالي للتطبيق: اللون ${appTheme.customHex || appTheme.accent} | الوضع ${appTheme.mode === "dark" ? "داكن" : "فاتح"}`,
       personalLines
         ? `البيانات الشخصية للمستخدم: ${personalLines}`
         : "البيانات الشخصية للمستخدم: غير مكتملة بعد",
       `قواعد الاتفاق المفعّلة: ${activeRules} من أصل ${agreementRules.length}`,
       `الأوامر المحفوظة: ${commands.length}`,
       `المهارات المكتسبة: ${skills.length}`,
+      `الروابط والتطبيقات المرتبطة: ${connectedLinks.filter((l) => l.enabled).length} مفعّل من أصل ${connectedLinks.length}`,
       skillList ? `تفاصيل المهارات:\n${skillList}` : "",
       entriesList ? `السجلات المحفوظة في المهارات:\n${entriesList}` : "",
       commandList ? `الأوامر الجاهزة:\n${commandList}` : "",
@@ -483,6 +630,7 @@ export default function App() {
       commands,
       skills,
       skillEntries,
+      connectedLinks,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
       type: "application/json",
@@ -577,6 +725,40 @@ export default function App() {
     }
   };
 
+  const toggleLinkFromAgent = (name: string, enabled: boolean) => {
+    const normalized = name.trim().toLowerCase();
+    const target =
+      connectedLinks.find((l) => l.name.trim().toLowerCase() === normalized) ||
+      connectedLinks.find((l) =>
+        l.name.trim().toLowerCase().includes(normalized)
+      );
+    if (!target) return;
+    setConnectedLinks((prev) =>
+      prev.map((l) => (l.id === target.id ? { ...l, enabled } : l))
+    );
+    if (firebaseUser) {
+      void updateConnectedLinkInFirestore(firebaseUser, target.id, {
+        name: target.name,
+        url: target.url,
+        kind: target.kind,
+        notes: target.notes,
+        enabled,
+      }).catch(() => {});
+    }
+  };
+
+  const deleteLinkFromAgent = (name: string) => {
+    const normalized = name.trim().toLowerCase();
+    const target =
+      connectedLinks.find((l) => l.name.trim().toLowerCase() === normalized) ||
+      connectedLinks.find((l) =>
+        l.name.trim().toLowerCase().includes(normalized)
+      );
+    if (target) {
+      deleteConnectedLink(target.id);
+    }
+  };
+
   const handleOpenAction = (action: ExecutedAction) => {
     if (
       action.type === "addAgreementRule" ||
@@ -593,6 +775,13 @@ export default function App() {
       action.type === "deleteSkill"
     ) {
       setActiveTab("skills");
+    } else if (
+      action.type === "addConnectedLink" ||
+      action.type === "toggleConnectedLink" ||
+      action.type === "deleteConnectedLink" ||
+      action.type === "fetchConnectedPage"
+    ) {
+      setActiveTab("links");
     } else if (action.type === "navigateTab") {
       setActiveTab(action.payload.tab);
     } else if (action.type === "updateUserProfile") {
@@ -693,14 +882,37 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
           onDeleteRule: deleteRuleFromAgent,
           onDeleteCommand: deleteCommandFromAgent,
           onDeleteSkill: deleteSkillFromAgent,
+          onAddLink: addConnectedLink,
+          onToggleLink: toggleLinkFromAgent,
+          onDeleteLink: deleteLinkFromAgent,
           onNavigateTab: (tab) => setActiveTab(tab),
           onSetLang: (nextLang) => setLang(nextLang),
+          onSetTheme: (patch: {
+            accent?: ThemeAccentId;
+            customHex?: string;
+            mode?: ThemeMode;
+          }) => {
+            setAppTheme((prev) => {
+              const validHex = normalizeHexColor(patch.customHex);
+              const nextAccent: ThemeAccentId = validHex
+                ? "custom"
+                : patch.accent ?? prev.accent;
+              return {
+                accent: nextAccent,
+                ...(nextAccent === "custom"
+                  ? { customHex: validHex ?? prev.customHex }
+                  : {}),
+                mode: patch.mode ?? prev.mode,
+              };
+            });
+          },
         },
         lang,
         skills,
         agreementRules,
         useWebSearch,
-        buildUserProfileContext()
+        buildUserProfileContext(),
+        connectedLinks
       );
 
       if (result.provider && result.model) {
@@ -767,6 +979,19 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
     void handleSend(prompt);
   };
 
+  const handleCheckLinkWithAmigo = (link: ConnectedLink) => {
+    const prompt =
+      lang === "fr"
+        ? `Vérifie les dernières actualités et l'état de "${link.name}" (${link.url})${
+            link.notes ? ` — objectif : ${link.notes}` : ""
+          }.`
+        : `تفقد لي آخر الأخبار وحالة "${link.name}" عبر الرابط ${link.url}${
+            link.notes ? ` (ملاحظة المتابعة: ${link.notes})` : ""
+          }.`;
+    setActiveTab("chat");
+    void handleSend(prompt);
+  };
+
   const navItems: {
     id: AppTab;
     label: string;
@@ -786,6 +1011,12 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
       label: copy.navCommands,
       icon: Terminal,
       count: commands.length,
+    },
+    {
+      id: "links",
+      label: copy.navLinks,
+      icon: Link2,
+      count: connectedLinks.filter((l) => l.enabled).length,
     },
   ];
 
@@ -887,6 +1118,12 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
               <span>{copy.overviewCommands}</span>
               <span className="font-mono tabular-nums text-white">
                 {commands.length}
+              </span>
+            </div>
+            <div className="flex items-center justify-between text-xs text-blue-100">
+              <span>{copy.overviewLinks}</span>
+              <span className="font-mono tabular-nums text-white">
+                {connectedLinks.filter((l) => l.enabled).length}
               </span>
             </div>
 
@@ -1029,10 +1266,23 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
               onAskInChat={() => setActiveTab("chat")}
             />
           )}
+
+          {activeTab === "links" && (
+            <LinksView
+              links={connectedLinks}
+              copy={copy}
+              onAddLink={addConnectedLink}
+              onUpdateLink={updateConnectedLink}
+              onToggleLink={toggleConnectedLink}
+              onDeleteLink={deleteConnectedLink}
+              onCheckLink={handleCheckLinkWithAmigo}
+              onAskInChat={() => setActiveTab("chat")}
+            />
+          )}
         </main>
 
         {/* Mobile Fixed Blue Bottom Navigation */}
-        <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-16 pb-safe bg-blue-700 text-white shadow-[0_-2px_10px_rgba(15,23,42,0.12)] grid grid-cols-4 px-1">
+        <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-16 pb-safe bg-blue-700 text-white shadow-[0_-2px_10px_rgba(15,23,42,0.12)] grid grid-cols-5 px-1">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -1041,7 +1291,7 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors min-h-[44px] my-1 rounded-xl ${
+                className={`flex flex-col items-center justify-center gap-1 text-[10px] sm:text-[11px] font-medium transition-colors min-h-[44px] my-1 rounded-xl ${
                   active
                     ? "text-white bg-white/20"
                     : "text-blue-100/85 hover:text-white"
@@ -1060,6 +1310,8 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
           open={settingsOpen}
           lang={lang}
           copy={copy}
+          theme={appTheme}
+          onChangeTheme={setAppTheme}
           userEmail={firebaseUser?.email ?? accountProfile.email}
           activeBrain={activeBrain}
           keysStatus={keysStatus}

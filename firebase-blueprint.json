@@ -55,12 +55,69 @@
         }
       },
       "required": ["uid", "email", "fullName", "phone", "postalCode", "postalAddress", "createdAt", "updatedAt"]
+    },
+    "ConnectedLink": {
+      "title": "ConnectedLink",
+      "description": "Owner-managed link to an external app or web/admin page that AMIGO1 monitors and connects with.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID matching parent userId.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display title/name of the connected app or web page.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "url": {
+          "type": "string",
+          "description": "HTTP or HTTPS link address of the connected app or page.",
+          "minLength": 8,
+          "maxLength": 500,
+          "pattern": "^https?://.+"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["app", "page"],
+          "description": "Whether the target is an application (app) or web/admin page (page)."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional notes, monitoring rules, or role description for AMIGO1.",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether AMIGO1 actively tracks and references this link."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set when link was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated on every link modification."
+        }
+      },
+      "required": ["uid", "name", "url", "kind", "notes", "enabled", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Owner-only personal profile document containing PII (email, phone, postal code, postal address)."
+    },
+    "/users/{userId}/links/{linkId}": {
+      "schema": { "$ref": "#/entities/ConnectedLink" },
+      "description": "Owner-only connected app and page links managed in the Links tab."
     }
   }
 }

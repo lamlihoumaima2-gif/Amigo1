@@ -2,12 +2,17 @@ import type {
   AgentUserProfileContext,
   AgreementRule,
   AppLang,
+  AppTab,
   ChatAttachmentPayload,
+  ConnectedLink,
+  ConnectedLinkKind,
   ExecutedAction,
   GroundingSource,
   LearnedSkill,
   SystemKeysStatus,
 } from "../types";
+
+import type { ThemeAccentId, ThemeMode } from "../utils/appTheme";
 
 export interface AgentCallbacks {
   onAddRule: (title: string, rule: string) => void;
@@ -26,8 +31,21 @@ export interface AgentCallbacks {
   onDeleteRule?: (title: string) => void;
   onDeleteCommand?: (name: string) => void;
   onDeleteSkill?: (skillName: string) => void;
-  onNavigateTab?: (tab: "chat" | "skills" | "rules" | "commands") => void;
+  onAddLink?: (
+    name: string,
+    url: string,
+    kind: ConnectedLinkKind,
+    notes: string
+  ) => void;
+  onToggleLink?: (name: string, enabled: boolean) => void;
+  onDeleteLink?: (name: string) => void;
+  onNavigateTab?: (tab: AppTab) => void;
   onSetLang?: (lang: AppLang) => void;
+  onSetTheme?: (patch: {
+    accent?: ThemeAccentId;
+    customHex?: string;
+    mode?: ThemeMode;
+  }) => void;
 }
 
 export interface AgentResult {
@@ -79,10 +97,11 @@ export async function askAmigoAgent(
   skills: LearnedSkill[],
   agreementRules: AgreementRule[],
   useWebSearch = false,
-  userProfile?: AgentUserProfileContext
+  userProfile?: AgentUserProfileContext,
+  connectedLinks: ConnectedLink[] = []
 ): Promise<AgentResult> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 60000);
+  const timeout = setTimeout(() => controller.abort(), 95000);
   try {
     const response = await fetch("/api/amigo/chat", {
       method: "POST",
@@ -110,6 +129,13 @@ export async function askAmigoAgent(
           title: r.title,
           rule: r.rule,
           enabled: r.enabled,
+        })),
+        connectedLinks: connectedLinks.map((l) => ({
+          name: l.name,
+          url: l.url,
+          kind: l.kind,
+          notes: l.notes,
+          enabled: l.enabled,
         })),
       }),
     });
@@ -192,10 +218,23 @@ export async function askAmigoAgent(
         callbacks.onDeleteCommand?.(action.payload.name);
       } else if (action.type === "deleteSkill") {
         callbacks.onDeleteSkill?.(action.payload.skillName);
+      } else if (action.type === "addConnectedLink") {
+        callbacks.onAddLink?.(
+          action.payload.name,
+          action.payload.url,
+          action.payload.kind,
+          action.payload.notes
+        );
+      } else if (action.type === "toggleConnectedLink") {
+        callbacks.onToggleLink?.(action.payload.name, action.payload.enabled);
+      } else if (action.type === "deleteConnectedLink") {
+        callbacks.onDeleteLink?.(action.payload.name);
       } else if (action.type === "navigateTab") {
         callbacks.onNavigateTab?.(action.payload.tab);
       } else if (action.type === "setAppLanguage") {
         callbacks.onSetLang?.(action.payload.lang);
+      } else if (action.type === "setAppTheme") {
+        callbacks.onSetTheme?.(action.payload);
       }
     }
 

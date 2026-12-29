@@ -1,6 +1,18 @@
 export type AppLang = "ar" | "fr";
 
-export type AppTab = "chat" | "skills" | "rules" | "commands";
+export type AppTab = "chat" | "skills" | "rules" | "commands" | "links";
+
+export type ConnectedLinkKind = "app" | "page";
+
+export interface ConnectedLink {
+  id: string;
+  name: string;
+  url: string;
+  kind: ConnectedLinkKind;
+  notes: string;
+  enabled: boolean;
+  date: string;
+}
 
 export interface AgreementRule {
   id: string;
@@ -123,6 +135,39 @@ export type ExecutedAction =
       };
     }
   | {
+      type: "addConnectedLink";
+      label: string;
+      payload: {
+        name: string;
+        url: string;
+        kind: ConnectedLinkKind;
+        notes: string;
+      };
+    }
+  | {
+      type: "toggleConnectedLink";
+      label: string;
+      payload: {
+        name: string;
+        enabled: boolean;
+      };
+    }
+  | {
+      type: "deleteConnectedLink";
+      label: string;
+      payload: {
+        name: string;
+      };
+    }
+  | {
+      type: "fetchConnectedPage";
+      label: string;
+      payload: {
+        url: string;
+        httpStatus: number;
+      };
+    }
+  | {
       type: "navigateTab";
       label: string;
       payload: {
@@ -142,6 +187,24 @@ export type ExecutedAction =
       label: string;
       payload: {
         lang: AppLang;
+      };
+    }
+  | {
+      type: "setAppTheme";
+      label: string;
+      payload: {
+        accent?:
+          | "blue"
+          | "emerald"
+          | "teal"
+          | "violet"
+          | "rose"
+          | "amber"
+          | "indigo"
+          | "slate"
+          | "custom";
+        customHex?: string;
+        mode?: "light" | "dark";
       };
     };
 
@@ -240,12 +303,17 @@ export interface AppCopy {
   navSkills: string;
   navRules: string;
   navCommands: string;
+  navLinks: string;
   overviewSkills: string;
   overviewRules: string;
   overviewCommands: string;
+  overviewLinks: string;
   settingsTitle: string;
   settingsSubtitle: string;
   settingsLanguage: string;
+  settingsTheme: string;
+  themeLight: string;
+  themeDark: string;
   settingsBackup: string;
   settingsBackupDesc: string;
   settingsClearChat: string;
@@ -316,6 +384,25 @@ export interface AppCopy {
   commandsRun: string;
   commandsAskChat: string;
   commandsSearch: string;
+  linksTitle: string;
+  linksSubtitle: string;
+  linksAddTitle: string;
+  linksNamePlaceholder: string;
+  linksUrlPlaceholder: string;
+  linksNotesPlaceholder: string;
+  linksKindApp: string;
+  linksKindPage: string;
+  linksFilterAll: string;
+  linksFilterApps: string;
+  linksFilterPages: string;
+  linksSearch: string;
+  linksEmpty: string;
+  linksActive: string;
+  linksPaused: string;
+  linksOpen: string;
+  linksCheckWithAmigo: string;
+  linksAskChat: string;
+  linksInvalidUrl: string;
 }
 
 export const COPY: Record<AppLang, AppCopy> = {
@@ -328,12 +415,17 @@ export const COPY: Record<AppLang, AppCopy> = {
     navSkills: "المهارات",
     navRules: "قواعد الاتفاق",
     navCommands: "الأوامر",
+    navLinks: "الروابط",
     overviewSkills: "المهارات المكتسبة",
     overviewRules: "القواعد المفعّلة",
     overviewCommands: "الأوامر المحفوظة",
+    overviewLinks: "الروابط المرتبطة",
     settingsTitle: "الإعدادات",
-    settingsSubtitle: "إدارة اللغة والنسخ الاحتياطي والحساب",
+    settingsSubtitle: "إدارة اللغة والمظهر والنسخ الاحتياطي والحساب",
     settingsLanguage: "لغة الواجهة",
+    settingsTheme: "لون ومظهر التطبيق",
+    themeLight: "فاتح",
+    themeDark: "داكن",
     settingsBackup: "تصدير نسخة احتياطية",
     settingsBackupDesc: "تنزيل جميع المهارات والقواعد والأوامر بصيغة JSON",
     settingsClearChat: "مسح المحادثة",
@@ -409,6 +501,25 @@ export const COPY: Record<AppLang, AppCopy> = {
     commandsRun: "تشغيل",
     commandsAskChat: "إنشاء عبر المحادثة",
     commandsSearch: "ابحث في الأوامر...",
+    linksTitle: "الروابط والتطبيقات المرتبطة",
+    linksSubtitle: "أسماء وعناوين التطبيقات والصفحات التي يشرف عليها AMIGO1 ويتابع أخبارها",
+    linksAddTitle: "ربط تطبيق أو صفحة جديدة",
+    linksNamePlaceholder: "اسم التطبيق أو الصفحة (مثال: تطبيق الأخبار، صفحة الإدارة)",
+    linksUrlPlaceholder: "الرابط (مثال: https://example.com)",
+    linksNotesPlaceholder: "ملاحظات أو دور المتابعة (اختياري: مراقبة الأخبار، جلب التحديثات...)",
+    linksKindApp: "تطبيق",
+    linksKindPage: "صفحة",
+    linksFilterAll: "الكل",
+    linksFilterApps: "التطبيقات",
+    linksFilterPages: "الصفحات",
+    linksSearch: "ابحث باسم التطبيق أو الصفحة أو الرابط...",
+    linksEmpty: "لا توجد تطبيقات أو صفحات مرتبطة بعد. أضف أول رابط بالأعلى ليشرف عليه AMIGO1.",
+    linksActive: "مرتبط",
+    linksPaused: "متوقف",
+    linksOpen: "فتح الرابط",
+    linksCheckWithAmigo: "فحص عبر AMIGO1",
+    linksAskChat: "إضافة عبر المحادثة",
+    linksInvalidUrl: "يرجى إدخال رابط صحيح يبدأ بـ https:// أو http://",
   },
   fr: {
     brand: "AMIGO1",
@@ -419,12 +530,17 @@ export const COPY: Record<AppLang, AppCopy> = {
     navSkills: "Compétences",
     navRules: "Règles",
     navCommands: "Commandes",
+    navLinks: "Liens",
     overviewSkills: "Compétences apprises",
     overviewRules: "Règles actives",
     overviewCommands: "Commandes enregistrées",
+    overviewLinks: "Liens connectés",
     settingsTitle: "Paramètres",
-    settingsSubtitle: "Langue, sauvegarde et gestion du compte",
+    settingsSubtitle: "Langue, thème, sauvegarde et gestion du compte",
     settingsLanguage: "Langue de l'interface",
+    settingsTheme: "Couleur et thème",
+    themeLight: "Clair",
+    themeDark: "Sombre",
     settingsBackup: "Exporter une sauvegarde",
     settingsBackupDesc: "Télécharger vos compétences, règles et commandes en JSON",
     settingsClearChat: "Effacer la discussion",
@@ -508,5 +624,24 @@ export const COPY: Record<AppLang, AppCopy> = {
     commandsRun: "Lancer",
     commandsAskChat: "Créer via le chat",
     commandsSearch: "Rechercher une commande...",
+    linksTitle: "Liens & applications connectées",
+    linksSubtitle: "Titres et adresses des applications et pages supervisées par AMIGO1",
+    linksAddTitle: "Connecter une application ou page",
+    linksNamePlaceholder: "Nom de l'application ou de la page (ex : Portail Admin, App News)",
+    linksUrlPlaceholder: "Adresse URL (ex : https://exemple.com)",
+    linksNotesPlaceholder: "Rôle ou instructions de suivi (optionnel : lire les actualités, surveiller...)",
+    linksKindApp: "Application",
+    linksKindPage: "Page",
+    linksFilterAll: "Tout",
+    linksFilterApps: "Applications",
+    linksFilterPages: "Pages",
+    linksSearch: "Rechercher par nom ou URL...",
+    linksEmpty: "Aucune application ou page connectée. Ajoutez votre premier lien ci-dessus.",
+    linksActive: "Connecté",
+    linksPaused: "En pause",
+    linksOpen: "Ouvrir",
+    linksCheckWithAmigo: "Vérifier via AMIGO1",
+    linksAskChat: "Ajouter via le chat",
+    linksInvalidUrl: "Veuillez saisir une URL valide commençant par https:// ou http://",
   },
 };

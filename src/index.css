@@ -17,20 +17,99 @@
   }
 
   body {
-    background: linear-gradient(135deg, #022c22 0%, #064e3b 50%, #022f28 100%) !important;
-    background-color: #022c22 !important;
-    color: #f0fdf4 !important;
-    min-height: 100vh;
+    background-color: #f1f5f9;
+    color: #0f172a;
   }
 
-  .emerald-card {
-    background-color: rgba(6, 78, 59, 0.4) !important;
-    border-color: rgba(52, 211, 153, 0.3) !important;
+  html[data-theme-mode="dark"] body {
+    background-color: #0f172a;
+    color: #f8fafc;
   }
 
   .pb-safe {
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
+}
+
+html[data-theme-mode="dark"] .bg-white {
+  background-color: #1e293b;
+}
+
+html[data-theme-mode="dark"] .bg-slate-100 {
+  background-color: #0f172a;
+}
+
+html[data-theme-mode="dark"] .bg-slate-50 {
+  background-color: #0f172a;
+}
+
+html[data-theme-mode="dark"] .border-slate-200 {
+  border-color: #334155;
+}
+
+html[data-theme-mode="dark"] .border-slate-300 {
+  border-color: #475569;
+}
+
+html[data-theme-mode="dark"] .border-slate-100 {
+  border-color: #334155;
+}
+
+html[data-theme-mode="dark"] .text-slate-900 {
+  color: #f8fafc;
+}
+
+html[data-theme-mode="dark"] .text-slate-800 {
+  color: #e2e8f0;
+}
+
+html[data-theme-mode="dark"] .text-slate-700 {
+  color: #cbd5e1;
+}
+
+html[data-theme-mode="dark"] .text-slate-600 {
+  color: #94a3b8;
+}
+
+html[data-theme-mode="dark"] .text-slate-500 {
+  color: #94a3b8;
+}
+
+html[data-theme-mode="dark"] .text-slate-400 {
+  color: #64748b;
+}
+
+html[data-theme-mode="dark"] .hover\:bg-slate-100:hover {
+  background-color: #334155;
+}
+
+html[data-theme-mode="dark"] .hover\:bg-slate-50:hover {
+  background-color: #1e293b;
+}
+
+html[data-theme-mode="dark"] .bg-blue-50 {
+  background-color: color-mix(in srgb, var(--color-blue-700) 24%, #1e293b);
+}
+
+html[data-theme-mode="dark"] .bg-blue-100 {
+  background-color: color-mix(in srgb, var(--color-blue-700) 34%, #1e293b);
+}
+
+html[data-theme-mode="dark"] .text-blue-700 {
+  color: var(--color-blue-300);
+}
+
+html[data-theme-mode="dark"] .border-blue-200 {
+  border-color: color-mix(in srgb, var(--color-blue-500) 42%, #334155);
+}
+
+html[data-theme-mode="dark"] .focus\:bg-white:focus {
+  background-color: #1e293b;
+}
+
+html[data-theme-mode="dark"] input,
+html[data-theme-mode="dark"] textarea {
+  color: #f8fafc;
 }
 
 @media (prefers-reduced-motion: reduce) {

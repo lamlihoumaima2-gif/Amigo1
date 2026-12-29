@@ -7,15 +7,22 @@ import {
   type User as FirebaseUser,
 } from "firebase/auth";
 import {
+  collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocFromServer,
+  getDocs,
   getFirestore,
+  limit,
+  query,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
 } from "firebase/firestore";
 import firebaseConfig from "../firebase-applet-config.json";
+import type { ConnectedLink, ConnectedLinkKind } from "./types";
 import type { AccountProfile } from "./utils/smartGuardPin";
 
 const app = initializeApp(firebaseConfig);
@@ -213,5 +220,152 @@ export async function saveUserProfileToFirestore(
       existsInCloud ? OperationType.UPDATE : OperationType.CREATE,
       path
     );
+  }
+}
+
+export const LINK_LIMITS = {
+  nameMax: 120,
+  urlMin: 8,
+  urlMax: 500,
+  notesMax: 500,
+} as const;
+
+export function normalizeSafeLinkUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const candidate =
+    !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && trimmed.includes(".")
+      ? `https://${trimmed}`
+      : trimmed;
+  if (candidate.length < LINK_LIMITS.urlMin || candidate.length > LINK_LIMITS.urlMax) {
+    return null;
+  }
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return null;
+    }
+    return parsed.toString().slice(0, LINK_LIMITS.urlMax);
+  } catch {
+    return null;
+  }
+}
+
+function formatLinkTimestamp(ts: unknown): string {
+  if (
+    ts &&
+    typeof ts === "object" &&
+    "toDate" in ts &&
+    typeof (ts as { toDate: () => Date }).toDate === "function"
+  ) {
+    return (ts as { toDate: () => Date }).toDate().toISOString().slice(0, 10);
+  }
+  return new Date().toISOString().slice(0, 10);
+}
+
+export async function loadConnectedLinksFromFirestore(
+  user: FirebaseUser
+): Promise<ConnectedLink[]> {
+  const colPath = `users/${user.uid}/links`;
+  try {
+    const q = query(
+      collection(db, "users", user.uid, "links"),
+      where("uid", "==", user.uid),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        name: typeof data.name === "string" ? data.name : "",
+        url: typeof data.url === "string" ? data.url : "",
+        kind: data.kind === "page" ? "page" : "app",
+        notes: typeof data.notes === "string" ? data.notes : "",
+        enabled: data.enabled !== false,
+        date: formatLinkTimestamp(data.updatedAt ?? data.createdAt),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, colPath);
+  }
+}
+
+export async function createConnectedLinkInFirestore(
+  user: FirebaseUser,
+  link: Omit<ConnectedLink, "date">
+): Promise<void> {
+  const safeId = link.id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 128);
+  const name = link.name.trim().slice(0, LINK_LIMITS.nameMax);
+  const url = normalizeSafeLinkUrl(link.url);
+  const notes = link.notes.trim().slice(0, LINK_LIMITS.notesMax);
+  const kind: ConnectedLinkKind = link.kind === "page" ? "page" : "app";
+  if (!safeId || !name || !url) {
+    throw new Error("Invalid connected link fields.");
+  }
+
+  const docPath = `users/${user.uid}/links/${safeId}`;
+  try {
+    await setDoc(doc(db, "users", user.uid, "links", safeId), {
+      uid: user.uid,
+      name,
+      url,
+      kind,
+      notes,
+      enabled: Boolean(link.enabled),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, docPath);
+  }
+}
+
+export async function updateConnectedLinkInFirestore(
+  user: FirebaseUser,
+  id: string,
+  patch: {
+    name: string;
+    url: string;
+    kind: ConnectedLinkKind;
+    notes: string;
+    enabled: boolean;
+  }
+): Promise<void> {
+  const safeId = id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 128);
+  const name = patch.name.trim().slice(0, LINK_LIMITS.nameMax);
+  const url = normalizeSafeLinkUrl(patch.url);
+  const notes = patch.notes.trim().slice(0, LINK_LIMITS.notesMax);
+  const kind: ConnectedLinkKind = patch.kind === "page" ? "page" : "app";
+  if (!safeId || !name || !url) {
+    throw new Error("Invalid connected link update fields.");
+  }
+
+  const docPath = `users/${user.uid}/links/${safeId}`;
+  try {
+    await updateDoc(doc(db, "users", user.uid, "links", safeId), {
+      name,
+      url,
+      kind,
+      notes,
+      enabled: Boolean(patch.enabled),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, docPath);
+  }
+}
+
+export async function deleteConnectedLinkInFirestore(
+  user: FirebaseUser,
+  id: string
+): Promise<void> {
+  const safeId = id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 128);
+  if (!safeId) return;
+  const docPath = `users/${user.uid}/links/${safeId}`;
+  try {
+    await deleteDoc(doc(db, "users", user.uid, "links", safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, docPath);
   }
 }

@@ -1,18 +1,37 @@
 import { useState } from "react";
-import { Download, Globe, LogOut, Trash2, X } from "lucide-react";
+import { Check, Download, Globe, LogOut, Moon, Sun, Trash2, X } from "lucide-react";
 import type {
   ActiveBrainState,
   AppCopy,
   AppLang,
   SystemKeysStatus,
 } from "../types";
+import type { AppThemeConfig, ThemeAccentId } from "../utils/appTheme";
 import { ActiveBrainStatusCard } from "./ActiveBrainStatusCard";
 import { PWAInstallButton } from "./PWAInstallButton";
+
+const SWATCH_BUTTONS: Array<{
+  id: Exclude<ThemeAccentId, "custom">;
+  bgClass: string;
+  labelAr: string;
+  labelFr: string;
+}> = [
+  { id: "blue", bgClass: "bg-[#1d4ed8]", labelAr: "أزرق", labelFr: "Bleu" },
+  { id: "emerald", bgClass: "bg-[#047857]", labelAr: "أخضر", labelFr: "Vert" },
+  { id: "teal", bgClass: "bg-[#0f766e]", labelAr: "فيروزي", labelFr: "Turquoise" },
+  { id: "violet", bgClass: "bg-[#6d28d9]", labelAr: "بنفسجي", labelFr: "Violet" },
+  { id: "indigo", bgClass: "bg-[#4338ca]", labelAr: "نيلي", labelFr: "Indigo" },
+  { id: "rose", bgClass: "bg-[#be123c]", labelAr: "قرمزي", labelFr: "Rose" },
+  { id: "amber", bgClass: "bg-[#b45309]", labelAr: "ذهبي", labelFr: "Ambre" },
+  { id: "slate", bgClass: "bg-[#334155]", labelAr: "رمادي", labelFr: "Ardoise" },
+];
 
 interface SettingsModalProps {
   open: boolean;
   lang: AppLang;
   copy: AppCopy;
+  theme: AppThemeConfig;
+  onChangeTheme: (next: AppThemeConfig) => void;
   userEmail: string;
   activeBrain: ActiveBrainState | null;
   keysStatus: SystemKeysStatus | null;
@@ -29,6 +48,8 @@ export function SettingsModal({
   open,
   lang,
   copy,
+  theme,
+  onChangeTheme,
   userEmail,
   activeBrain,
   keysStatus,
@@ -97,6 +118,65 @@ export function SettingsModal({
               <Globe className="w-3.5 h-3.5" />
               <span>{lang === "ar" ? "Français" : "العربية"}</span>
             </button>
+          </div>
+
+          <div className="py-3.5 space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-sm font-medium text-slate-800">
+                {copy.settingsTheme}
+              </span>
+              <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => onChangeTheme({ ...theme, mode: "light" })}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                    theme.mode === "light"
+                      ? "bg-blue-700 text-white"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <Sun className="w-3.5 h-3.5" />
+                  <span>{copy.themeLight}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeTheme({ ...theme, mode: "dark" })}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                    theme.mode === "dark"
+                      ? "bg-blue-700 text-white"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <Moon className="w-3.5 h-3.5" />
+                  <span>{copy.themeDark}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {SWATCH_BUTTONS.map((sw) => {
+                const selected = theme.accent === sw.id;
+                const label = lang === "fr" ? sw.labelFr : sw.labelAr;
+                return (
+                  <button
+                    key={sw.id}
+                    type="button"
+                    onClick={() =>
+                      onChangeTheme({ accent: sw.id, mode: theme.mode })
+                    }
+                    aria-label={label}
+                    title={label}
+                    className={`w-8 h-8 rounded-full ${sw.bgClass} text-white flex items-center justify-center transition-transform ${
+                      selected
+                        ? "ring-2 ring-offset-2 ring-slate-900 scale-105"
+                        : "opacity-85 hover:opacity-100"
+                    }`}
+                  >
+                    {selected && <Check className="w-4 h-4" />}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <PWAInstallButton lang={lang} variant="row" />
