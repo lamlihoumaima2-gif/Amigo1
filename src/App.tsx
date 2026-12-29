@@ -1314,7 +1314,7 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
                   className="inline-flex items-center gap-1.5 px-2 py-1 text-xs font-medium text-white bg-blue-800/80 hover:bg-blue-800 border border-blue-400/30 rounded-lg shadow-sm transition-colors min-h-[32px] whitespace-nowrap shrink-0"
                 >
                   <Mail className="w-3.5 h-3.5 text-blue-200 shrink-0" />
-                  <span className="font-semibold">{accountProfile.email || 'elbyadi@hotmail.com'}</span>
+                  <span className="font-semibold">Lamlihoumaima2@gmail.com</span>
                 </a>
               </div>
               <button
