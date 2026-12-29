@@ -92,6 +92,52 @@ export type ExecutedAction =
       };
     }
   | {
+      type: "updateAgreementRule";
+      label: string;
+      payload: {
+        title: string;
+        newTitle?: string;
+        rule: string;
+        enabled?: boolean;
+      };
+    }
+  | {
+      type: "deleteAgreementRule";
+      label: string;
+      payload: {
+        title: string;
+      };
+    }
+  | {
+      type: "deleteCommand";
+      label: string;
+      payload: {
+        name: string;
+      };
+    }
+  | {
+      type: "deleteSkill";
+      label: string;
+      payload: {
+        skillName: string;
+      };
+    }
+  | {
+      type: "navigateTab";
+      label: string;
+      payload: {
+        tab: AppTab;
+      };
+    }
+  | {
+      type: "vercelAction";
+      label: string;
+      payload: {
+        operation: "check_deployments" | "trigger_deploy";
+        url?: string | null;
+      };
+    }
+  | {
       type: "setAppLanguage";
       label: string;
       payload: {

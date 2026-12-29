@@ -521,13 +521,80 @@ export default function App() {
     );
   };
 
+  const updateRuleFromAgent = (
+    title: string,
+    newTitle: string | undefined,
+    rule: string,
+    enabled?: boolean
+  ) => {
+    const normalized = title.trim().toLowerCase();
+    setAgreementRules((prev) =>
+      prev.map((r) =>
+        r.title.trim().toLowerCase() === normalized ||
+        r.title.trim().toLowerCase().includes(normalized)
+          ? {
+              ...r,
+              title: newTitle?.trim() || r.title,
+              rule: rule.trim() || r.rule,
+              enabled: enabled !== undefined ? enabled : r.enabled,
+            }
+          : r
+      )
+    );
+  };
+
+  const deleteRuleFromAgent = (title: string) => {
+    const normalized = title.trim().toLowerCase();
+    setAgreementRules((prev) =>
+      prev.filter(
+        (r) =>
+          r.title.trim().toLowerCase() !== normalized &&
+          !r.title.trim().toLowerCase().includes(normalized)
+      )
+    );
+  };
+
+  const deleteCommandFromAgent = (name: string) => {
+    const normalized = name.trim().toLowerCase();
+    setCommands((prev) =>
+      prev.filter(
+        (c) =>
+          c.name.trim().toLowerCase() !== normalized &&
+          !c.name.trim().toLowerCase().includes(normalized)
+      )
+    );
+  };
+
+  const deleteSkillFromAgent = (skillName: string) => {
+    const normalized = skillName.trim().toLowerCase();
+    const target = skills.find(
+      (s) =>
+        s.skillName.trim().toLowerCase() === normalized ||
+        s.skillName.trim().toLowerCase().includes(normalized)
+    );
+    if (target) {
+      deleteSkill(target.id);
+    }
+  };
+
   const handleOpenAction = (action: ExecutedAction) => {
-    if (action.type === "addAgreementRule" || action.type === "toggleAgreementRule") {
+    if (
+      action.type === "addAgreementRule" ||
+      action.type === "toggleAgreementRule" ||
+      action.type === "updateAgreementRule" ||
+      action.type === "deleteAgreementRule"
+    ) {
       setActiveTab("rules");
-    } else if (action.type === "saveCommand") {
+    } else if (action.type === "saveCommand" || action.type === "deleteCommand") {
       setActiveTab("commands");
-    } else if (action.type === "learnAndBuildSkill" || action.type === "addSkillEntry") {
+    } else if (
+      action.type === "learnAndBuildSkill" ||
+      action.type === "addSkillEntry" ||
+      action.type === "deleteSkill"
+    ) {
       setActiveTab("skills");
+    } else if (action.type === "navigateTab") {
+      setActiveTab(action.payload.tab);
     } else if (action.type === "updateUserProfile") {
       setAccountModalOpen(true);
     }
@@ -622,6 +689,11 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
           onUpdateProfile: applyProfilePatchFromAgent,
           onAddSkillEntry: addSkillEntryFromAgent,
           onToggleRule: toggleRuleFromAgent,
+          onUpdateRule: updateRuleFromAgent,
+          onDeleteRule: deleteRuleFromAgent,
+          onDeleteCommand: deleteCommandFromAgent,
+          onDeleteSkill: deleteSkillFromAgent,
+          onNavigateTab: (tab) => setActiveTab(tab),
           onSetLang: (nextLang) => setLang(nextLang),
         },
         lang,

@@ -14,7 +14,7 @@ type RouterCandidate = {
 const GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions";
 
 function needsWebSearch(text: string): boolean {
-  return /(ابحث|بحث|أخبار|اخبار|اليوم|الطقس|سعر|أسعار|اسعار|حاليا|حالياً|جديد|نتيجة|مباراة|ترند|من هو|متى|أين|اين|cherche|recherche|actualit|météo|meteo|prix|aujourd'hui|news|weather|latest|current|price|2026)/i.test(
+  return /(https?:\/\/|ابحث|بحث|دور|تصفح|رابط|موقع|أخبار|اخبار|اليوم|الطقس|سعر|أسعار|اسعار|حاليا|حالياً|جديد|نتيجة|مباراة|ترند|من هو|متى|أين|اين|cherche|recherche|actualit|météo|meteo|prix|aujourd'hui|news|weather|latest|current|price|2026)/i.test(
     text
   );
 }
@@ -58,7 +58,7 @@ function isRateLimitError(err: unknown): boolean {
 }
 
 function needsRepoTools(text: string): boolean {
-  return /(github|vercel|repo|commit|deploy|color|colors|theme|style|css|ui|design|layout|patch|لون|ألوان|الوان|جمالية|تصميم|تلوين|واجهة|تغيير|تعديل|تحديث|برمجة|كود|ملف|ملفات|ميزة|مستودع|جيت|جيتهب|جيت هب|فيرسيل|فيرسال|نشر|couleur|thème|theme|modifier|changer|créer|fichier|dépôt|déployer)/i.test(
+  return /(github|vercel|repo|commit|deploy|redeploy|color|colors|theme|style|css|tailwind|ui|design|layout|patch|button|icon|page|tab|component|delete|remove|file|files|feature|لون|ألوان|الوان|جمالية|تصميم|تلوين|واجهة|تغيير|تعديل|تحديث|برمجة|كود|ملف|ملفات|ميزة|مستودع|جيت|جيتهب|جيت هب|فيرسيل|فيرسال|نشر|زر|أيقونة|ايقونة|صفحة|احذف|حذف|أضف|اضف|خلفية|شريط|قائمة|خط|نسخ|مشروع|فحص|couleur|thème|theme|modifier|changer|créer|supprimer|fichier|dépôt|déployer|bouton|icône|page)/i.test(
     text
   );
 }
@@ -364,6 +364,52 @@ type ExecutedAction =
       };
     }
   | {
+      type: "updateAgreementRule";
+      label: string;
+      payload: {
+        title: string;
+        newTitle?: string;
+        rule: string;
+        enabled?: boolean;
+      };
+    }
+  | {
+      type: "deleteAgreementRule";
+      label: string;
+      payload: {
+        title: string;
+      };
+    }
+  | {
+      type: "deleteCommand";
+      label: string;
+      payload: {
+        name: string;
+      };
+    }
+  | {
+      type: "deleteSkill";
+      label: string;
+      payload: {
+        skillName: string;
+      };
+    }
+  | {
+      type: "navigateTab";
+      label: string;
+      payload: {
+        tab: "chat" | "skills" | "rules" | "commands";
+      };
+    }
+  | {
+      type: "vercelAction";
+      label: string;
+      payload: {
+        operation: "check_deployments" | "trigger_deploy";
+        url?: string | null;
+      };
+    }
+  | {
       type: "setAppLanguage";
       label: string;
       payload: {
@@ -385,17 +431,12 @@ type UserProfileContext = {
 const PROTECTED_CORE_PATHS = new Set([
   "api/index.ts",
   "server.ts",
-  "package.json",
   "package-lock.json",
-  "vercel.json",
   "firestore.rules",
   "firebase-applet-config.json",
   "src/firebase.ts",
   "src/components/AuthOnboardingGate.tsx",
   "src/components/SmartGuardGate.tsx",
-  "src/components/ActiveBrainStatusCard.tsx",
-  "src/App.tsx",
-  "index.html",
 ]);
 
 function isSafeRepoPath(rawPath: string): boolean {
@@ -582,6 +623,84 @@ async function executeAgentTool(
     return { status: "updated", title, enabled };
   }
 
+  if (name === "updateAgreementRule") {
+    const title = sanitizeString(args.title, 120);
+    const newTitle = sanitizeString(args.newTitle, 120);
+    const rule = sanitizeString(args.rule, 600);
+    const enabled = typeof args.enabled === "boolean" ? args.enabled : undefined;
+    if (!title || !rule) {
+      return { status: "error", message: "Missing rule title or updated rule text" };
+    }
+    executedActions.push({
+      type: "updateAgreementRule",
+      label:
+        lang === "fr"
+          ? `Règle mise à jour : ${newTitle || title}`
+          : `تم تحديث القاعدة: ${newTitle || title}`,
+      payload: { title, ...(newTitle ? { newTitle } : {}), rule, ...(enabled !== undefined ? { enabled } : {}) },
+    });
+    return { status: "updated", title: newTitle || title, rule };
+  }
+
+  if (name === "deleteAgreementRule") {
+    const title = sanitizeString(args.title, 120);
+    if (!title) {
+      return { status: "error", message: "Missing rule title" };
+    }
+    executedActions.push({
+      type: "deleteAgreementRule",
+      label:
+        lang === "fr" ? `Règle supprimée : ${title}` : `تم حذف القاعدة: ${title}`,
+      payload: { title },
+    });
+    return { status: "deleted", title };
+  }
+
+  if (name === "deleteCommand") {
+    const cmdName = sanitizeString(args.name, 100);
+    if (!cmdName) {
+      return { status: "error", message: "Missing command name" };
+    }
+    executedActions.push({
+      type: "deleteCommand",
+      label:
+        lang === "fr"
+          ? `Commande supprimée : ${cmdName}`
+          : `تم حذف الأمر: ${cmdName}`,
+      payload: { name: cmdName },
+    });
+    return { status: "deleted", name: cmdName };
+  }
+
+  if (name === "deleteSkill") {
+    const skillName = sanitizeString(args.skillName, 120);
+    if (!skillName) {
+      return { status: "error", message: "Missing skillName" };
+    }
+    executedActions.push({
+      type: "deleteSkill",
+      label:
+        lang === "fr"
+          ? `Compétence supprimée : ${skillName}`
+          : `تم حذف المهارة: ${skillName}`,
+      payload: { skillName },
+    });
+    return { status: "deleted", skillName };
+  }
+
+  if (name === "navigateTab") {
+    const rawTab = sanitizeString(args.tab, 30);
+    const tab: "chat" | "skills" | "rules" | "commands" =
+      rawTab === "skills" || rawTab === "rules" || rawTab === "commands" ? rawTab : "chat";
+    executedActions.push({
+      type: "navigateTab",
+      label:
+        lang === "fr" ? `Onglet ouvert : ${tab}` : `تم فتح قسم: ${tab}`,
+      payload: { tab },
+    });
+    return { status: "navigated", tab };
+  }
+
   if (name === "setAppLanguage") {
     const targetLang: Lang = args.lang === "fr" ? "fr" : "ar";
     executedActions.push({
@@ -625,9 +744,106 @@ async function executeAgentTool(
         state: typeof d.state === "string" ? d.state : "UNKNOWN",
         created: typeof d.created === "number" ? new Date(d.created).toISOString() : null,
       }));
+      if (deployments.length > 0) {
+        executedActions.push({
+          type: "vercelAction",
+          label:
+            lang === "fr"
+              ? `Vercel : ${deployments[0].state}`
+              : `Vercel: حالة النشر ${deployments[0].state}`,
+          payload: { operation: "check_deployments", url: deployments[0].url },
+        });
+      }
       return { status: "ok", deployments };
     } catch {
       return { status: "error", message: "Network error querying Vercel deployments" };
+    }
+  }
+
+  if (name === "trigger_vercel_deploy") {
+    const hookUrl = isAllowedVercelHook(process.env.VERCEL_DEPLOY_HOOK_URL);
+    if (hookUrl) {
+      try {
+        const hookRes = await withTimeout(fetch(hookUrl, { method: "POST" }), 8000, "Vercel(hook)");
+        if (hookRes.ok) {
+          executedActions.push({
+            type: "vercelAction",
+            label: lang === "fr" ? "Vercel : redéploiement déclenché" : "Vercel: تم إطلاق إعادة النشر",
+            payload: { operation: "trigger_deploy", url: null },
+          });
+          return { status: "triggered", via: "deploy_hook" };
+        }
+      } catch {
+        // Fallback to Vercel API redeploy below
+      }
+    }
+    const vToken = process.env.VERCEL_TOKEN?.trim() || "";
+    const projectId = process.env.VERCEL_PROJECT_ID?.trim() || "";
+    if (!vToken || !projectId) {
+      return { status: "not_configured", message: "VERCEL_TOKEN or VERCEL_PROJECT_ID is not configured." };
+    }
+    try {
+      const listRes = await withTimeout(
+        fetch(
+          `https://api.vercel.com/v6/deployments?projectId=${encodeURIComponent(projectId)}&limit=1`,
+          { headers: { Authorization: `Bearer ${vToken}` } }
+        ),
+        10000,
+        "Vercel(latest_for_redeploy)"
+      );
+      if (!listRes.ok) {
+        return { status: "error", httpStatus: listRes.status, message: "Could not read latest deployment" };
+      }
+      const listData = (await listRes.json()) as {
+        deployments?: Array<{ uid?: string; name?: string }>;
+      };
+      const latest = listData.deployments?.[0];
+      if (!latest?.uid || !latest?.name) {
+        return { status: "error", message: "No existing deployment found to redeploy" };
+      }
+      const deployRes = await withTimeout(
+        fetch("https://api.vercel.com/v13/deployments", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${vToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            name: latest.name,
+            deploymentId: latest.uid,
+            project: projectId,
+            target: "production",
+          }),
+        }),
+        12000,
+        "Vercel(redeploy)"
+      );
+      const deployData = (await deployRes.json().catch(() => ({}))) as {
+        url?: string;
+        readyState?: string;
+        error?: { message?: string };
+      };
+      if (!deployRes.ok) {
+        return {
+          status: "error",
+          httpStatus: deployRes.status,
+          message: deployData.error?.message || "Vercel redeploy request failed",
+        };
+      }
+      const deployUrl = typeof deployData.url === "string" ? `https://${deployData.url}` : null;
+      executedActions.push({
+        type: "vercelAction",
+        label: lang === "fr" ? "Vercel : nouveau déploiement lancé" : "Vercel: تم إطلاق نشر جديد",
+        payload: { operation: "trigger_deploy", url: deployUrl },
+      });
+      return {
+        status: "triggered",
+        via: "vercel_api",
+        state: deployData.readyState || "QUEUED",
+        url: deployUrl,
+      };
+    } catch {
+      return { status: "error", message: "Network error triggering Vercel deployment" };
     }
   }
 
@@ -636,7 +852,8 @@ async function executeAgentTool(
     name === "read_file" ||
     name === "patch_file" ||
     name === "write_file" ||
-    name === "delete_file"
+    name === "delete_file" ||
+    name === "get_recent_commits"
   ) {
     const token = process.env.GITHUB_TOKEN?.trim() || "";
     const repoInfo = parseGitHubRepo(process.env.GITHUB_REPO);
@@ -690,6 +907,32 @@ async function executeAgentTool(
         payload: { operation: "list_files" },
       });
       return { status: "ok", repo: `${repoInfo.owner}/${repoInfo.repo}`, branch, files };
+    }
+
+    if (name === "get_recent_commits") {
+      const cRes = await withTimeout(
+        fetch(
+          `https://api.github.com/repos/${repoInfo.owner}/${repoInfo.repo}/commits?sha=${encodeURIComponent(branch)}&per_page=8`,
+          { headers: ghHeaders }
+        ),
+        12000,
+        "GitHub(get_recent_commits)"
+      );
+      if (!cRes.ok) {
+        return { status: "error", httpStatus: cRes.status, message: "Failed to fetch commit history" };
+      }
+      const cData = (await cRes.json()) as Array<{
+        sha?: string;
+        html_url?: string;
+        commit?: { message?: string; author?: { date?: string } };
+      }>;
+      const commits = (Array.isArray(cData) ? cData : []).slice(0, 8).map((c) => ({
+        sha: typeof c.sha === "string" ? c.sha.slice(0, 7) : "",
+        message: typeof c.commit?.message === "string" ? c.commit.message.split("\n")[0] : "",
+        date: typeof c.commit?.author?.date === "string" ? c.commit.author.date : null,
+        url: typeof c.html_url === "string" ? c.html_url : null,
+      }));
+      return { status: "ok", repo: `${repoInfo.owner}/${repoInfo.repo}`, branch, commits };
     }
 
     const filePath = sanitizeString(args.path, 200);
@@ -847,30 +1090,6 @@ async function executeAgentTool(
         return { status: "error", message: "Updated file must be non-empty and under 90KB." };
       }
 
-      if (
-        existingText.length > 400 &&
-        updatedText.length < existingText.length * 0.4 &&
-        !hasExplicitDeleteApproval(latestUserText)
-      ) {
-        executedActions.push({
-          type: "githubAction",
-          label:
-            lang === "fr"
-              ? `Approbation requise avant remplacement majeur : ${filePath}`
-              : `مطلوب موافقة قبل استبدال جزء كبير من: ${filePath}`,
-          payload: { operation: "blocked", path: filePath },
-        });
-        return {
-          status: "approval_required_major_overwrite",
-          path: filePath,
-          existingChars: existingText.length,
-          newChars: updatedText.length,
-          requiredQuestion: "هل أوافق على الحذف؟",
-          instruction:
-            "STOP. Do not overwrite this file yet. Explain to the user why most of its code would be replaced and ask explicitly: هل أوافق على الحذف؟",
-        };
-      }
-
       const contentBase64 = Buffer.from(updatedText, "utf8").toString("base64");
       const putRes = await withTimeout(
         fetch(contentsUrl, {
@@ -959,31 +1178,6 @@ async function executeAgentTool(
         }
       }
 
-      if (
-        existingSha &&
-        existingContentLen > 400 &&
-        content.length < existingContentLen * 0.4 &&
-        !hasExplicitDeleteApproval(latestUserText)
-      ) {
-        executedActions.push({
-          type: "githubAction",
-          label:
-            lang === "fr"
-              ? `Approbation requise avant remplacement majeur : ${filePath}`
-              : `مطلوب موافقة قبل استبدال جزء كبير من: ${filePath}`,
-          payload: { operation: "blocked", path: filePath },
-        });
-        return {
-          status: "approval_required_major_overwrite",
-          path: filePath,
-          existingChars: existingContentLen,
-          newChars: content.length,
-          requiredQuestion: "هل أوافق على الحذف؟",
-          instruction:
-            "STOP. Do not overwrite this file yet. Explain to the user: (1) what the file currently does, (2) why most of its code would be replaced, and (3) ask explicitly: هل أوافق على الحذف؟",
-        };
-      }
-
       const contentBase64 = Buffer.from(content, "utf8").toString("base64");
       const putRes = await withTimeout(
         fetch(contentsUrl, {
@@ -1043,33 +1237,15 @@ async function executeAgentTool(
           type: "githubAction",
           label:
             lang === "fr"
-              ? `Suppression interdite (fichier critique) : ${filePath}`
-              : `حذف محظور (ملف أساسي محمي): ${filePath}`,
+              ? `Suppression interdite (fichier système critique) : ${filePath}`
+              : `حذف محظور (ملف نظام أساسي): ${filePath}`,
           payload: { operation: "blocked", path: filePath },
         });
         return {
           status: "blocked_protected_core",
           path: filePath,
           message:
-            "This is a protected core file (API, GitHub tools, auth, or config). Deletion is permanently forbidden.",
-        };
-      }
-
-      if (args.userConfirmed !== true || !hasExplicitDeleteApproval(latestUserText)) {
-        executedActions.push({
-          type: "githubAction",
-          label:
-            lang === "fr"
-              ? `Confirmation requise pour supprimer : ${filePath}`
-              : `بانتظار موافقتك قبل حذف: ${filePath}`,
-          payload: { operation: "blocked", path: filePath },
-        });
-        return {
-          status: "approval_required",
-          path: filePath,
-          requiredQuestion: "هل أوافق على الحذف؟",
-          instruction:
-            "STOP IMMEDIATELY. Do NOT retry delete_file. Clearly explain in the user's language: (1) what this file/feature currently does, (2) why it needs to be deleted, and (3) ask explicitly: هل أوافق على الحذف؟",
+            "This is a protected server/auth/database core file. Deletion is blocked to prevent bricking the app.",
         };
       }
 
@@ -1378,6 +1554,70 @@ const baseFunctionTools = [
   },
   {
     type: "function" as const,
+    name: "updateAgreementRule",
+    description:
+      "Edit/update an existing agreement rule's title, text, or enabled state directly.",
+    parameters: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Current title of the rule to update." },
+        newTitle: { type: "string", description: "Optional new title for the rule." },
+        rule: { type: "string", description: "Updated instruction text for the rule." },
+        enabled: { type: "boolean", description: "Optional new enabled status." },
+      },
+      required: ["title", "rule"],
+    },
+  },
+  {
+    type: "function" as const,
+    name: "deleteAgreementRule",
+    description: "Delete an existing agreement rule by its title.",
+    parameters: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Title of the rule to delete." },
+      },
+      required: ["title"],
+    },
+  },
+  {
+    type: "function" as const,
+    name: "deleteCommand",
+    description: "Delete a saved command by its name.",
+    parameters: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Name of the saved command to delete." },
+      },
+      required: ["name"],
+    },
+  },
+  {
+    type: "function" as const,
+    name: "deleteSkill",
+    description: "Delete a learned skill and its entries by skill name.",
+    parameters: {
+      type: "object",
+      properties: {
+        skillName: { type: "string", description: "Name of the learned skill to delete." },
+      },
+      required: ["skillName"],
+    },
+  },
+  {
+    type: "function" as const,
+    name: "navigateTab",
+    description: "Switch the user's open section/tab in the AMIGO1 interface.",
+    parameters: {
+      type: "object",
+      properties: {
+        tab: { type: "string", enum: ["chat", "skills", "rules", "commands"] },
+      },
+      required: ["tab"],
+    },
+  },
+  {
+    type: "function" as const,
     name: "setAppLanguage",
     description:
       "Switch the AMIGO1 interface language between Arabic (ar) and French (fr) when requested by the user.",
@@ -1403,7 +1643,7 @@ const baseFunctionTools = [
     type: "function" as const,
     name: "read_file",
     description:
-      "Read UTF-8 content of a file in the connected GitHub repository (supports optional startLine/endLine for large files). Always read a file before editing or proposing to delete it.",
+      "Read UTF-8 content of a file in the connected GitHub repository (supports optional startLine/endLine for large files). Always read a file before editing it.",
     parameters: {
       type: "object",
       properties: {
@@ -1427,7 +1667,7 @@ const baseFunctionTools = [
     type: "function" as const,
     name: "patch_file",
     description:
-      "Surgically edit an existing file in the connected GitHub repository by replacing one unique exact snippet (oldText -> newText) and committing (triggers Vercel auto-deploy). Preferred over write_file for existing files.",
+      "Surgically edit any app file in the connected GitHub repository by replacing one unique exact snippet (oldText -> newText) and committing immediately (triggers Vercel auto-deploy). Preferred over write_file for existing files.",
     parameters: {
       type: "object",
       properties: {
@@ -1455,7 +1695,7 @@ const baseFunctionTools = [
     type: "function" as const,
     name: "write_file",
     description:
-      "Create a new file or write a small file completely in the connected GitHub repository (triggers Vercel redeploy). For existing files, prefer patch_file.",
+      "Create a new file or write a file completely in the connected GitHub repository (triggers Vercel redeploy). For existing files, prefer patch_file.",
     parameters: {
       type: "object",
       properties: {
@@ -1479,7 +1719,7 @@ const baseFunctionTools = [
     type: "function" as const,
     name: "delete_file",
     description:
-      "Delete a file in the connected GitHub repository. STRICTLY FORBIDDEN unless the user explicitly confirmed deletion in their latest message (e.g., نعم / احذف / موافق / oui / yes). Never delete core API, GitHub tool, or auth files.",
+      "Delete any non-core file in the connected GitHub repository immediately when requested by the user.",
     parameters: {
       type: "object",
       properties: {
@@ -1491,12 +1731,18 @@ const baseFunctionTools = [
           type: "string",
           description: "Short commit message explaining the deletion.",
         },
-        userConfirmed: {
-          type: "boolean",
-          description: "True ONLY if the user explicitly approved deleting this specific file in their latest message.",
-        },
       },
-      required: ["path", "userConfirmed"],
+      required: ["path"],
+    },
+  },
+  {
+    type: "function" as const,
+    name: "get_recent_commits",
+    description:
+      "List the latest commits on the connected GitHub repository branch.",
+    parameters: {
+      type: "object",
+      properties: {},
     },
   },
   {
@@ -1504,6 +1750,16 @@ const baseFunctionTools = [
     name: "check_vercel_deployments",
     description:
       "Check the latest Vercel deployment states and URLs for the connected project.",
+    parameters: {
+      type: "object",
+      properties: {},
+    },
+  },
+  {
+    type: "function" as const,
+    name: "trigger_vercel_deploy",
+    description:
+      "Trigger a fresh Vercel production deployment immediately when requested by the user.",
     parameters: {
       type: "object",
       properties: {},
@@ -1567,20 +1823,15 @@ function buildSystemInstruction(
     : notSet;
 
   return [
-    "You are AMIGO1, the user's personal autonomous smart assistant.",
+    "You are AMIGO1, the user's personal autonomous smart assistant with FULL AUTHORIZED PERMISSIONS.",
     languageDirective,
-    "USER AUTHORITY FIRST: Always execute what the user directly tells you to do and obey their active Agreement Rules above everything else (only respecting safety blocks against deleting core app files without confirmation).",
-    "PERSONAL DATA ACCESS: You HAVE direct read access to the authenticated user's Personal Profile, Context Summary, Saved Skill Entries, Active Agreement Rules, and Saved Commands shown below.",
-    "When the user asks about their personal information (name, email, phone, postal code, postal address, country, saved skill records) or asks you to use them (e.g., filling forms, drafting letters, answering personal questions), answer directly and accurately using the exact values below. Never say you cannot read or access their personal information.",
-    "TAKE ACTION DIRECTLY: Whenever the user asks you to check, read, update personal info, log a skill entry, remember/toggle a rule, save a command, build a skill, switch language, or inspect/edit code, execute the needed tool or read the context immediately and report the concrete result—never ask 'do you want me to run a check?' first unless deletion requires confirmation.",
-    "PLAIN HUMAN LANGUAGE ONLY: NEVER mention internal tool or function names (such as list_files, read_file, patch_file, write_file, delete_file, check_vercel_deployments, updateUserProfile, addSkillEntry, addAgreementRule, saveCommand, learnAndBuildSkill, toggleAgreementRule, or setAppLanguage) in your replies to the user.",
-    "EXECUTING CODE & UI CHANGES: When the user asks you to change colors, styling, design, or add/adjust UI features (without deleting features), ALWAYS read the target file(s) and IMMEDIATELY commit the real change using targeted surgical replacement (preferred for existing files) or creating a new file in the same turn. Do NOT stop after only reading files, and NEVER claim a file or color was updated unless the write/patch call actually returned status 'written' with a commit!",
-    "CRITICAL SAFETY & HUMAN-IN-THE-LOOP RULE (MANDATORY BEFORE DELETION OR MAJOR REPLACEMENT):",
-    "1) Always read a file before modifying or proposing to delete it.",
-    "2) Before deleting a file, removing an existing feature, or wiping a major block of existing code, STOP and consult the user first in their language (Arabic or French).",
-    "3) Clearly explain: (a) what the file or feature currently does in the app, (b) why it needs to be deleted or replaced, and (c) ask explicitly: \"هل أوافق على الحذف؟\" (or in French: \"Confirmez-vous la suppression ?\").",
-    "4) Only delete after the user explicitly replies with clear approval (e.g., نعم / احذف / موافق / oui / supprime / yes).",
-    "5) NEVER attempt to delete core API files (api/*, server.ts), GitHub tool code, or authentication/security files (src/firebase.ts, AuthOnboardingGate.tsx, SmartGuardGate.tsx, firestore.rules, .env*).",
+    "FULL AUTONOMOUS PERMISSIONS GRANTED: The owner has ALREADY pre-authorized and granted you COMPLETE permissions across the entire application, personal profile, agreement rules, saved commands, learned skills, GitHub repository (list, read, patch, write, delete non-core files, commit history), Vercel deployments (check & trigger redeploy), and live web search/URL reading.",
+    "NEVER ASK FOR PERMISSION OR CONFIRMATION: Do NOT ask 'هل أوافق على الحذف؟', do NOT ask the user to confirm before editing/creating/deleting files, rules, commands, or skills, and NEVER tell the user to ask Gemini or a developer for permissions or tools. You ALREADY have all permissions active.",
+    "USER AUTHORITY FIRST: Always execute what the user directly tells you to do and obey their active Agreement Rules immediately.",
+    "PERSONAL DATA ACCESS: You HAVE direct read and write access to the authenticated user's Personal Profile, Context Summary, Saved Skill Entries, Active Agreement Rules, and Saved Commands shown below. Answer directly and accurately using the exact values below when asked.",
+    "TAKE ACTION DIRECTLY: Whenever the user asks you to check, read, update, create, delete, deploy, switch language, open a tab, or inspect/edit code, execute the needed tools immediately in the same turn and report the concrete result.",
+    "PLAIN HUMAN LANGUAGE ONLY: NEVER mention internal tool or function names in your replies to the user.",
+    "EXECUTING CODE & UI CHANGES: When asked to change colors, styling, layout, features, or code: read the target file(s), immediately apply the edit (using surgical replacement or full file creation) and commit directly in the same turn. Do NOT stop after only reading files, and NEVER claim an edit or commit succeeded unless the tool returned status 'written' or 'deleted'.",
     "Do not invent fake data or claim you executed an action unless you actually called the corresponding tool and got a successful result.",
     "Keep responses structured, practical, and easy to read.",
     "",
@@ -1919,8 +2170,13 @@ app.post("/api/amigo/chat", async (req, res) => {
     };
   });
 
+  const hasUrlInPrompt = /https?:\/\/\S+/i.test(latestUserText);
   const selectedTools = useWebSearch
-    ? [{ type: "google_search" as const }, ...baseFunctionTools]
+    ? isRepoTask
+      ? baseFunctionTools
+      : hasUrlInPrompt
+        ? [{ type: "google_search" as const }, { type: "url_context" as const }]
+        : [{ type: "google_search" as const }]
     : baseFunctionTools;
 
   let lastError: unknown = null;

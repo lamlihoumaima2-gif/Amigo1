@@ -22,6 +22,11 @@ export interface AgentCallbacks {
   }) => void;
   onAddSkillEntry?: (skillName: string, values: Record<string, string>) => void;
   onToggleRule?: (title: string, enabled: boolean) => void;
+  onUpdateRule?: (title: string, newTitle: string | undefined, rule: string, enabled?: boolean) => void;
+  onDeleteRule?: (title: string) => void;
+  onDeleteCommand?: (name: string) => void;
+  onDeleteSkill?: (skillName: string) => void;
+  onNavigateTab?: (tab: "chat" | "skills" | "rules" | "commands") => void;
   onSetLang?: (lang: AppLang) => void;
 }
 
@@ -174,6 +179,21 @@ export async function askAmigoAgent(
           action.payload.title,
           action.payload.enabled
         );
+      } else if (action.type === "updateAgreementRule") {
+        callbacks.onUpdateRule?.(
+          action.payload.title,
+          action.payload.newTitle,
+          action.payload.rule,
+          action.payload.enabled
+        );
+      } else if (action.type === "deleteAgreementRule") {
+        callbacks.onDeleteRule?.(action.payload.title);
+      } else if (action.type === "deleteCommand") {
+        callbacks.onDeleteCommand?.(action.payload.name);
+      } else if (action.type === "deleteSkill") {
+        callbacks.onDeleteSkill?.(action.payload.skillName);
+      } else if (action.type === "navigateTab") {
+        callbacks.onNavigateTab?.(action.payload.tab);
       } else if (action.type === "setAppLanguage") {
         callbacks.onSetLang?.(action.payload.lang);
       }

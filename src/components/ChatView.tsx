@@ -604,6 +604,37 @@ export function ChatView({
                             </div>
                           );
                         }
+                        if (action.type === "vercelAction") {
+                          const deployUrl =
+                            action.payload.url && isSafeUrl(action.payload.url)
+                              ? action.payload.url
+                              : null;
+                          if (deployUrl) {
+                            return (
+                              <a
+                                key={`${msg.id}-act-${idx}`}
+                                href={deployUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="w-full flex items-center justify-between gap-2 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-medium rounded-lg transition-colors text-start"
+                              >
+                                <span className="truncate">{action.label}</span>
+                                <span className="inline-flex items-center gap-1 shrink-0">
+                                  <span>Vercel</span>
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                </span>
+                              </a>
+                            );
+                          }
+                          return (
+                            <div
+                              key={`${msg.id}-act-${idx}`}
+                              className="w-full flex items-center justify-between gap-2 px-3 py-2 bg-slate-100 text-slate-700 text-xs font-medium rounded-lg text-start"
+                            >
+                              <span className="truncate">{action.label}</span>
+                            </div>
+                          );
+                        }
                         return (
                           <button
                             key={`${msg.id}-act-${idx}`}
