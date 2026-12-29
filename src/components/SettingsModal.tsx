@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Download, Globe, LogOut, Trash2, X } from "lucide-react";
 import type { AppCopy, AppLang } from "../types";
+import { PWAInstallButton } from "./PWAInstallButton";
 
 interface SettingsModalProps {
   open: boolean;
@@ -75,6 +76,8 @@ export function SettingsModal({
               <span>{lang === "ar" ? "Français" : "العربية"}</span>
             </button>
           </div>
+
+          <PWAInstallButton lang={lang} variant="row" />
 
           <div className="py-3.5 flex items-center justify-between gap-4">
             <div className="min-w-0">

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="112" fill="#1d4ed8" />
+  <path
+    d="M256 96L392 148v116c0 92-58 158-136 184-78-26-136-92-136-184V148L256 96z"
+    fill="none"
+    stroke="#ffffff"
+    stroke-width="26"
+    stroke-linejoin="round"
+  />
+  <text
+    x="256"
+    y="302"
+    text-anchor="middle"
+    font-family="system-ui, -apple-system, BlinkMacSystemFont, sans-serif"
+    font-size="168"
+    font-weight="800"
+    fill="#ffffff"
+  >
+    A1
+  </text>
+</svg>

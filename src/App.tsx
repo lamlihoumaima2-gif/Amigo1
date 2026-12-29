@@ -15,6 +15,7 @@ import { AuthOnboardingGate } from "./components/AuthOnboardingGate";
 import { ChatView } from "./components/ChatView";
 import { CommandsView } from "./components/CommandsView";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { OfflineIndicator } from "./components/OfflineIndicator";
 import { SettingsModal } from "./components/SettingsModal";
 import { SkillsView } from "./components/SkillsView";
 import { SmartGuardGate } from "./components/SmartGuardGate";
@@ -726,6 +727,7 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
       </div>
         </SmartGuardGate>
       </AuthOnboardingGate>
+      <OfflineIndicator lang={lang} />
     </ErrorBoundary>
   );
 }

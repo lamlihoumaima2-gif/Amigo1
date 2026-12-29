@@ -11,6 +11,7 @@ import {
 } from "../firebase";
 import type { AppLang } from "../types";
 import type { AccountProfile } from "../utils/smartGuardPin";
+import { PWAInstallButton } from "./PWAInstallButton";
 
 interface AuthOnboardingGateProps {
   lang: AppLang;
@@ -247,6 +248,8 @@ export function AuthOnboardingGate({
                 {isFr ? "Continuer avec Google" : "المتابعة باستخدام Google"}
               </span>
             </button>
+
+            <PWAInstallButton lang={lang} />
           </div>
         </div>
       </div>
