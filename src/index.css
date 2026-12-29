@@ -17,8 +17,8 @@
   }
 
   body {
-    background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 50%, #311042 100%) !important;
-    color: #f8fafc !important;
+    background: linear-gradient(135deg, #022c22 0%, #064e3b 50%, #022f28 100%) !important;
+    color: #f0fdf4 !important;
     min-height: 100vh;
   }
 
