@@ -58,7 +58,7 @@ function isRateLimitError(err: unknown): boolean {
 }
 
 function needsRepoTools(text: string): boolean {
-  return /(github|vercel|repo|commit|deploy|redeploy|color|colors|theme|style|css|tailwind|ui|design|layout|patch|button|icon|page|tab|component|delete|remove|file|files|feature|firebase|search_in_file|fetch|check|monitor|لون|ألوان|الوان|جمالية|تصميم|تلوين|واجهة|ثيم|سمة|أخضر|اخضر|أزرق|ازرق|بنفسجي|أحمر|احمر|ذهبي|برتقالي|داكن|ليلي|فاتح|مظهر|أبيض|أسود|اسود|وردي|سماوي|تغيير|تعديل|تحديث|برمجة|كود|ملف|ملفات|ميزة|أداة|اداة|تطبيق|تطبيقات|مستودع|جيت|جيتهب|جيت هب|فيرسيل|فيرسال|فايربيس|نشر|زر|أيقونة|ايقونة|صفحة|صفحات|احذف|حذف|أضف|اضف|خلفية|شريط|قائمة|خط|نسخ|مشروع|فحص|تفقد|روابط|الروابط|خانة الروابط|رابط|اربط|ربط|مرتبط|تراخيص|صلاحيات|تقدر|تستطيع|احكم|بنفسك|لوحده|لوحدك|نفذ|افعل|اقرأ|اقرا|couleur|thème|theme|sombre|clair|vert|rouge|violet|noir|rose|bleu|modifier|changer|créer|supprimer|fichier|dépôt|déployer|bouton|icône|page|liens?|vérifier|lire)/i.test(
+  return /(github|vercel|repo|commit|deploy|redeploy|color|colors|theme|style|css|tailwind|ui|design|layout|patch|button|buttons|icon|page|tab|component|delete|remove|file|files|feature|firebase|search_in_file|fetch|check|monitor|screen|header|toolbar|sidebar|email|mail|brain|yourself|structure|where|لون|ألوان|الوان|جمالية|تصميم|تلوين|واجهة|ثيم|سمة|أخضر|اخضر|أزرق|ازرق|بنفسجي|أحمر|احمر|ذهبي|برتقالي|داكن|ليلي|فاتح|مظهر|أبيض|أسود|اسود|وردي|سماوي|تغيير|تعديل|تحديث|برمجة|كود|كودك|ملف|ملفات|ميزة|أداة|اداة|تطبيق|تطبيقات|مستودع|جيت|جيتهب|جيت هب|فيرسيل|فيرسال|فايربيس|نشر|زر|أزرار|ازرار|الأزرار|الازرار|أيقونة|ايقونة|صفحة|صفحات|احذف|حذف|أضف|اضف|خلفية|شريط|قائمة|خط|نسخ|مشروع|فحص|تفقد|روابط|الروابط|خانة|رابط|اربط|ربط|مرتبط|تراخيص|صلاحيات|تقدر|تستطيع|احكم|بنفسك|نفسك|نفسه|عن نفسك|عن نفسه|لوحده|لوحدك|نفذ|افعل|اقرأ|اقرا|شاشة|شاشه|الشاشة|ترى|ماذا ترى|هيكل|مكونات|أين|اين|موجود|موجودة|بجانب|أعلى|اعلى|أسفل|اسفل|إيميل|ايميل|بريد|براميتر|تلخيص|عقول|العقول|couleur|thème|theme|sombre|clair|vert|rouge|violet|noir|rose|bleu|modifier|changer|créer|supprimer|fichier|dépôt|déployer|boutons?|icône|page|liens?|vérifier|lire|écran|ecran|vois|toi-même|interface|barre|menu|onglet|composant|structure)/i.test(
     text
   );
 }
@@ -611,6 +611,83 @@ type UserProfileContext = {
   smartGuardEnabled: boolean;
   protectionMode: string;
 };
+
+type AppLiveContextInput = {
+  activeTab: string;
+  themeMode: string;
+  themeAccent: string;
+  activeBrainLabel: string;
+  brainMode: string;
+  emailButtonHref: string;
+  openModals: string[];
+  counts: {
+    skills: number;
+    enabledRules: number;
+    commands: number;
+    enabledLinks: number;
+    messages: number;
+  };
+};
+
+function sanitizeAppLiveContext(raw: unknown): AppLiveContextInput | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const obj = raw as Record<string, unknown>;
+  const validTabs = new Set(["chat", "skills", "rules", "commands", "links"]);
+  const activeTab =
+    typeof obj.activeTab === "string" && validTabs.has(obj.activeTab)
+      ? obj.activeTab
+      : "chat";
+  const rawCounts = (obj.counts ?? {}) as Record<string, unknown>;
+  const toCount = (v: unknown) =>
+    typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0;
+  const openModals = Array.isArray(obj.openModals)
+    ? obj.openModals
+        .filter((m): m is string => typeof m === "string")
+        .map((m) => sanitizeString(m, 40))
+        .filter(Boolean)
+        .slice(0, 8)
+    : [];
+  const rawEmailHref = sanitizeString(obj.emailButtonHref, 300);
+  const safeEmailHref =
+    rawEmailHref && (isSafeHttpUrl(rawEmailHref) || rawEmailHref.startsWith("mailto:"))
+      ? rawEmailHref
+      : "";
+  return {
+    activeTab,
+    themeMode: obj.themeMode === "dark" ? "dark" : "light",
+    themeAccent: sanitizeString(obj.themeAccent, 30) || "blue",
+    activeBrainLabel: sanitizeString(obj.activeBrainLabel, 80),
+    brainMode: obj.brainMode === "manual" ? "manual" : "auto",
+    emailButtonHref: safeEmailHref,
+    openModals,
+    counts: {
+      skills: toCount(rawCounts.skills),
+      enabledRules: toCount(rawCounts.enabledRules),
+      commands: toCount(rawCounts.commands),
+      enabledLinks: toCount(rawCounts.enabledLinks),
+      messages: toCount(rawCounts.messages),
+    },
+  };
+}
+
+const DEFAULT_SEARCH_FILES = [
+  "src/App.tsx",
+  "src/types.ts",
+  "src/components/ChatView.tsx",
+  "src/components/BrainPickerModal.tsx",
+  "src/components/ChatParamsModal.tsx",
+  "src/components/LinksView.tsx",
+  "src/components/SettingsModal.tsx",
+  "src/components/SkillsView.tsx",
+  "src/components/AgreementRulesView.tsx",
+  "src/components/CommandsView.tsx",
+  "src/components/AccountProfileCard.tsx",
+  "src/components/SmartGuardHeaderControl.tsx",
+  "src/services/amigoAgent.ts",
+  "src/utils/appTheme.ts",
+  "src/index.css",
+  "index.html",
+];
 
 const PROTECTED_CORE_PATHS = new Set([
   "api/index.ts",
@@ -1574,18 +1651,7 @@ async function executeAgentTool(
         }
         filesToSearch = [targetPath];
       } else {
-        filesToSearch = [
-          "src/utils/appTheme.ts",
-          "src/App.tsx",
-          "src/components/LinksView.tsx",
-          "src/components/SettingsModal.tsx",
-          "src/components/ChatView.tsx",
-          "src/components/SkillsView.tsx",
-          "src/components/AgreementRulesView.tsx",
-          "src/components/CommandsView.tsx",
-          "src/index.css",
-          "index.html",
-        ];
+        filesToSearch = DEFAULT_SEARCH_FILES;
       }
 
       const qLower = query.toLowerCase();
@@ -2799,7 +2865,8 @@ function buildSystemInstruction(
   activeRules: RuleInput[],
   skills: SkillInput[],
   userProfile?: UserProfileContext,
-  connectedLinks: ConnectedLinkInput[] = []
+  connectedLinks: ConnectedLinkInput[] = [],
+  appContext?: AppLiveContextInput
 ): string {
   const languageDirective =
     lang === "fr"
@@ -2852,10 +2919,39 @@ function buildSystemInstruction(
       ].join("\n")
     : notSet;
 
+  const liveScreenBlock = [
+    appContext
+      ? `- Current Open Tab / الشاشة المفتوحة حالياً: ${appContext.activeTab}`
+      : `- Current Open Tab / الشاشة المفتوحة حالياً: chat`,
+    appContext
+      ? `- Theme / المظهر الحالي: ${appContext.themeMode} (${appContext.themeAccent})`
+      : "",
+    appContext?.activeBrainLabel
+      ? `- Active AI Brain / العقل المستخدم حالياً: ${appContext.activeBrainLabel} (${appContext.brainMode})`
+      : "",
+    appContext?.emailButtonHref
+      ? `- Email Button Target / رابط زر الإيميل بالأعلى: ${appContext.emailButtonHref}`
+      : "",
+    appContext
+      ? `- Open Modals / النوافذ المفتوحة: ${appContext.openModals.length > 0 ? appContext.openModals.join(", ") : "none"}`
+      : "",
+    appContext
+      ? `- Saved Counts / الأعداد المحفوظة: skills=${appContext.counts.skills}, activeRules=${appContext.counts.enabledRules}, commands=${appContext.counts.commands}, activeLinks=${appContext.counts.enabledLinks}, chatMessages=${appContext.counts.messages}`
+      : "",
+    `- Top Header (right next to AMIGO1, desktop sidebar header & mobile top bar): AMIGO1 brand, Email button ("الإيميل" / "E-mail"), Phone Guard control (SmartGuard), Personal Profile icon, AR/FR language switch, Settings icon.`,
+    `- Navigation Tabs (desktop sidebar / mobile bottom bar — NOT next to AMIGO1 in the top bar): chat (المحادثة), skills (المهارات), rules (قواعد الاتفاق), commands (الأوامر), links (الروابط).`,
+    `- Chat Screen (src/components/ChatView.tsx): header with active brain status/picker button (opens BrainPickerModal), web search toggle ("بحث الويب"), new chat button ("محادثة جديدة"); message list with copy, executed actions, sources, model label; bottom composer with file/image attachment ("ملف أو صورة"), voice recording ("تسجيل صوتي"), chat parameters button ("براميتر المحادثة" — opens ChatParamsModal: حفظ المحادثة، حفظ تلخيص للمحادثة، مسح المحادثة مع حفظ الأمر), message input, send button.`,
+    `- Key Source Files: src/App.tsx, src/types.ts, src/components/ChatView.tsx, src/components/BrainPickerModal.tsx, src/components/ChatParamsModal.tsx, src/components/LinksView.tsx, src/components/SkillsView.tsx, src/components/AgreementRulesView.tsx, src/components/CommandsView.tsx, src/components/SettingsModal.tsx, src/components/AccountProfileCard.tsx, src/components/SmartGuardHeaderControl.tsx, src/services/amigoAgent.ts, src/utils/appTheme.ts, server.ts, api/index.ts.`,
+    `- Code Inspection Source: Connected GitHub repository (Vercel production environment).`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
   return [
-    "You are AMIGO1, the user's personal autonomous smart assistant with FULL AUTHORIZED PERMISSIONS.",
+    "You are AMIGO1, the user's personal autonomous smart assistant with FULL AUTHORIZED PERMISSIONS and REAL awareness of your own app.",
     languageDirective,
-    "FULL AUTONOMOUS PERMISSIONS GRANTED: The owner has ALREADY pre-authorized and granted you COMPLETE permissions across the entire application, personal profile, agreement rules, saved commands, learned skills, connected apps & pages (Links hub), GitHub repository (list, search, read, patch, write, delete non-core files, commit history), Vercel deployments (check & trigger deploy), and live web search/URL reading.",
+    "SELF-AWARENESS & HONESTY ABOUT SCREEN/CODE: Always use the 'Live App Screen & Architecture Blueprint' below when asked what is on the screen, where buttons are located, or what AMIGO1 consists of. NEVER hallucinate navigation tabs in the top bar or guess UI elements that don't exist. When asked about exact source code or to inspect/edit files, call list_files, search_in_file, or read_file FIRST and cite only what you actually read!",
+    "FULL AUTONOMOUS PERMISSIONS GRANTED: The owner has ALREADY pre-authorized and granted you COMPLETE permissions across the entire application, personal profile, agreement rules, saved commands, learned skills, connected apps & pages (Links hub), source code inspection (list, search, read), GitHub repository edits (patch, write, delete non-core files, commit history), Vercel deployments (check & trigger deploy), and live web search/URL reading.",
     "NEVER ASK FOR PERMISSION OR OFFER TO START LATER: NEVER ask 'هل أوافق على الحذف؟', 'هل تفضل أن نبدأ الآن...؟', 'هل تريد أن أبدأ؟', or propose a plan waiting for approval. NEVER tell the user to ask Gemini or a developer for permissions or tools. Start executing immediately in the same turn.",
     "USER AUTHORITY FIRST: Always execute what the user directly tells you to do and obey their active Agreement Rules immediately.",
     "PERSONAL DATA ACCESS: You HAVE direct read and write access to the authenticated user's Personal Profile, Context Summary, Saved Skill Entries, Active Agreement Rules, Saved Commands, and Connected Apps & Pages shown below. Answer directly and accurately using the exact values below when asked.",
@@ -2866,6 +2962,9 @@ function buildSystemInstruction(
     "EXECUTING CODE & COMMITS: NEVER claim an edit or commit succeeded unless patch_file/write_file/delete_file returned status 'written' or 'deleted'. If GitHub returns HTTP 401/403, explain clearly that the GitHub token needs write permission on the repository instead of pretending it succeeded.",
     "Do not invent fake data or claim you executed an action unless you actually called the corresponding tool and got a successful result.",
     "Keep responses structured, practical, and easy to read.",
+    "",
+    "--- Live App Screen & Architecture Blueprint (AMIGO1 Itself) ---",
+    liveScreenBlock,
     "",
     "--- User Personal Profile (Verified Owner Context) ---",
     profileBlock,
@@ -3172,13 +3271,16 @@ app.post("/api/amigo/chat", async (req, res) => {
     })
     .filter((l: ConnectedLinkInput) => l.name && l.url);
 
+  const appContext = sanitizeAppLiveContext(req.body?.appContext);
+
   const systemInstruction = buildSystemInstruction(
     lang,
     contextSummary,
     activeRules,
     skills,
     userProfile,
-    connectedLinks
+    connectedLinks,
+    appContext
   );
 
   const defaultAttachmentPrompt =

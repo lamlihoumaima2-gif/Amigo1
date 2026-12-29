@@ -61,7 +61,7 @@ function isRateLimitError(err: unknown): boolean {
 }
 
 function needsRepoTools(text: string): boolean {
-  return /(github|vercel|repo|commit|deploy|redeploy|color|colors|theme|style|css|tailwind|ui|design|layout|patch|button|icon|page|tab|component|delete|remove|file|files|feature|firebase|search_in_file|fetch|check|monitor|لون|ألوان|الوان|جمالية|تصميم|تلوين|واجهة|ثيم|سمة|أخضر|اخضر|أزرق|ازرق|بنفسجي|أحمر|احمر|ذهبي|برتقالي|داكن|ليلي|فاتح|مظهر|أبيض|أسود|اسود|وردي|سماوي|تغيير|تعديل|تحديث|برمجة|كود|ملف|ملفات|ميزة|أداة|اداة|تطبيق|تطبيقات|مستودع|جيت|جيتهب|جيت هب|فيرسيل|فيرسال|فايربيس|نشر|زر|أيقونة|ايقونة|صفحة|صفحات|احذف|حذف|أضف|اضف|خلفية|شريط|قائمة|خط|نسخ|مشروع|فحص|تفقد|روابط|الروابط|خانة الروابط|رابط|اربط|ربط|مرتبط|تراخيص|صلاحيات|تقدر|تستطيع|احكم|بنفسك|لوحده|لوحدك|نفذ|افعل|اقرأ|اقرا|couleur|thème|theme|sombre|clair|vert|rouge|violet|noir|rose|bleu|modifier|changer|créer|supprimer|fichier|dépôt|déployer|bouton|icône|page|liens?|vérifier|lire)/i.test(
+  return /(github|vercel|repo|commit|deploy|redeploy|color|colors|theme|style|css|tailwind|ui|design|layout|patch|button|buttons|icon|page|tab|component|delete|remove|file|files|feature|firebase|search_in_file|fetch|check|monitor|screen|header|toolbar|sidebar|email|mail|brain|yourself|structure|where|لون|ألوان|الوان|جمالية|تصميم|تلوين|واجهة|ثيم|سمة|أخضر|اخضر|أزرق|ازرق|بنفسجي|أحمر|احمر|ذهبي|برتقالي|داكن|ليلي|فاتح|مظهر|أبيض|أسود|اسود|وردي|سماوي|تغيير|تعديل|تحديث|برمجة|كود|كودك|ملف|ملفات|ميزة|أداة|اداة|تطبيق|تطبيقات|مستودع|جيت|جيتهب|جيت هب|فيرسيل|فيرسال|فايربيس|نشر|زر|أزرار|ازرار|الأزرار|الازرار|أيقونة|ايقونة|صفحة|صفحات|احذف|حذف|أضف|اضف|خلفية|شريط|قائمة|خط|نسخ|مشروع|فحص|تفقد|روابط|الروابط|خانة|رابط|اربط|ربط|مرتبط|تراخيص|صلاحيات|تقدر|تستطيع|احكم|بنفسك|نفسك|نفسه|عن نفسك|عن نفسه|لوحده|لوحدك|نفذ|افعل|اقرأ|اقرا|شاشة|شاشه|الشاشة|ترى|ماذا ترى|هيكل|مكونات|أين|اين|موجود|موجودة|بجانب|أعلى|اعلى|أسفل|اسفل|إيميل|ايميل|بريد|براميتر|تلخيص|عقول|العقول|couleur|thème|theme|sombre|clair|vert|rouge|violet|noir|rose|bleu|modifier|changer|créer|supprimer|fichier|dépôt|déployer|boutons?|icône|page|liens?|vérifier|lire|écran|ecran|vois|toi-même|interface|barre|menu|onglet|composant|structure)/i.test(
     text
   );
 }
@@ -609,6 +609,129 @@ type UserProfileContext = {
   smartGuardEnabled: boolean;
   protectionMode: string;
 };
+
+type AppLiveContextInput = {
+  activeTab: string;
+  themeMode: string;
+  themeAccent: string;
+  activeBrainLabel: string;
+  brainMode: string;
+  emailButtonHref: string;
+  openModals: string[];
+  counts: {
+    skills: number;
+    enabledRules: number;
+    commands: number;
+    enabledLinks: number;
+    messages: number;
+  };
+};
+
+const isLocalLiveWorkspace = process.env.VERCEL !== "1";
+
+function sanitizeAppLiveContext(raw: unknown): AppLiveContextInput | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const obj = raw as Record<string, unknown>;
+  const validTabs = new Set(["chat", "skills", "rules", "commands", "links"]);
+  const activeTab =
+    typeof obj.activeTab === "string" && validTabs.has(obj.activeTab)
+      ? obj.activeTab
+      : "chat";
+  const rawCounts = (obj.counts ?? {}) as Record<string, unknown>;
+  const toCount = (v: unknown) =>
+    typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0;
+  const openModals = Array.isArray(obj.openModals)
+    ? obj.openModals
+        .filter((m): m is string => typeof m === "string")
+        .map((m) => sanitizeString(m, 40))
+        .filter(Boolean)
+        .slice(0, 8)
+    : [];
+  const rawEmailHref = sanitizeString(obj.emailButtonHref, 300);
+  const safeEmailHref =
+    rawEmailHref && (isSafeHttpUrl(rawEmailHref) || rawEmailHref.startsWith("mailto:"))
+      ? rawEmailHref
+      : "";
+  return {
+    activeTab,
+    themeMode: obj.themeMode === "dark" ? "dark" : "light",
+    themeAccent: sanitizeString(obj.themeAccent, 30) || "blue",
+    activeBrainLabel: sanitizeString(obj.activeBrainLabel, 80),
+    brainMode: obj.brainMode === "manual" ? "manual" : "auto",
+    emailButtonHref: safeEmailHref,
+    openModals,
+    counts: {
+      skills: toCount(rawCounts.skills),
+      enabledRules: toCount(rawCounts.enabledRules),
+      commands: toCount(rawCounts.commands),
+      enabledLinks: toCount(rawCounts.enabledLinks),
+      messages: toCount(rawCounts.messages),
+    },
+  };
+}
+
+function resolveSafeLocalReadPath(filePath: string): string | null {
+  if (!isLocalLiveWorkspace || !isSafeRepoPath(filePath) || isSecretEnvPath(filePath)) {
+    return null;
+  }
+  const rootDir = path.resolve(process.cwd());
+  const target = path.resolve(rootDir, filePath);
+  if (!target.startsWith(rootDir + path.sep)) return null;
+  try {
+    const stat = fs.statSync(target);
+    if (!stat.isFile()) return null;
+    return target;
+  } catch {
+    return null;
+  }
+}
+
+function listLocalWorkspaceFiles(maxFiles = 200): string[] {
+  if (!isLocalLiveWorkspace) return [];
+  const rootDir = path.resolve(process.cwd());
+  const skipDirs = new Set(["node_modules", ".git", "dist", ".vercel", ".cache"]);
+  const out: string[] = [];
+  const walk = (dir: string, relPrefix: string) => {
+    if (out.length >= maxFiles) return;
+    let entries: fs.Dirent[] = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (out.length >= maxFiles) break;
+      if (entry.name.startsWith(".env") || skipDirs.has(entry.name)) continue;
+      const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        walk(path.join(dir, entry.name), rel);
+      } else if (entry.isFile() && !isSecretEnvPath(rel)) {
+        out.push(rel);
+      }
+    }
+  };
+  walk(rootDir, "");
+  return out.sort();
+}
+
+const DEFAULT_SEARCH_FILES = [
+  "src/App.tsx",
+  "src/types.ts",
+  "src/components/ChatView.tsx",
+  "src/components/BrainPickerModal.tsx",
+  "src/components/ChatParamsModal.tsx",
+  "src/components/LinksView.tsx",
+  "src/components/SettingsModal.tsx",
+  "src/components/SkillsView.tsx",
+  "src/components/AgreementRulesView.tsx",
+  "src/components/CommandsView.tsx",
+  "src/components/AccountProfileCard.tsx",
+  "src/components/SmartGuardHeaderControl.tsx",
+  "src/services/amigoAgent.ts",
+  "src/utils/appTheme.ts",
+  "src/index.css",
+  "index.html",
+];
 
 const PROTECTED_CORE_PATHS = new Set([
   "api/index.ts",
@@ -1567,8 +1690,10 @@ async function executeAgentTool(
     const token = process.env.GITHUB_TOKEN?.trim() || "";
     const repoInfo = parseRepoSpec(process.env.GITHUB_REPO);
     const requestedBranch = sanitizeString(process.env.GITHUB_BRANCH, 80) || "main";
+    const isReadOnlyRepoTool =
+      name === "list_files" || name === "search_in_file" || name === "read_file";
 
-    if (!token || !repoInfo) {
+    if ((!token || !repoInfo) && (!isReadOnlyRepoTool || !isLocalLiveWorkspace)) {
       return {
         status: "error",
         message:
@@ -1578,7 +1703,11 @@ async function executeAgentTool(
       };
     }
 
-    const branch = await resolveBranchName(token, repoInfo.owner, repoInfo.repo, requestedBranch);
+    const hasGithub = Boolean(token && repoInfo);
+    const branch =
+      hasGithub && (!isReadOnlyRepoTool || !isLocalLiveWorkspace)
+        ? await resolveBranchName(token, repoInfo!.owner, repoInfo!.repo, requestedBranch)
+        : requestedBranch;
     const ghHeaders = {
       Authorization: `Bearer ${token}`,
       Accept: "application/vnd.github+json",
@@ -1588,9 +1717,31 @@ async function executeAgentTool(
     };
 
     if (name === "list_files") {
+      if (isLocalLiveWorkspace) {
+        const localFiles = listLocalWorkspaceFiles(200);
+        if (localFiles.length > 0) {
+          executedActions.push({
+            type: "githubAction",
+            label:
+              lang === "fr"
+                ? `Code actif : ${localFiles.length} fichiers listés`
+                : `النسخة الحية: تم استعراض ${localFiles.length} ملفاً`,
+            payload: { operation: "list_files" },
+          });
+          return {
+            status: "ok",
+            source: "local_live",
+            note: "Reading the live running app workspace files.",
+            files: localFiles,
+          };
+        }
+      }
+      if (!hasGithub) {
+        return { status: "error", message: "No local files found and GitHub is not configured." };
+      }
       const treeRes = await withTimeout(
         fetch(
-          `https://api.github.com/repos/${repoInfo.owner}/${repoInfo.repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
+          `https://api.github.com/repos/${repoInfo!.owner}/${repoInfo!.repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
           { headers: ghHeaders }
         ),
         12000,
@@ -1611,14 +1762,17 @@ async function executeAgentTool(
         type: "githubAction",
         label:
           lang === "fr"
-            ? `GitHub : ${files.length} fichiers listés (${repoInfo.owner}/${repoInfo.repo})`
+            ? `GitHub : ${files.length} fichiers listés (${repoInfo!.owner}/${repoInfo!.repo})`
             : `GitHub: تم استعراض ${files.length} ملفاً في المستودع`,
         payload: { operation: "list_files" },
       });
-      return { status: "ok", repo: `${repoInfo.owner}/${repoInfo.repo}`, branch, files };
+      return { status: "ok", source: "github", repo: `${repoInfo!.owner}/${repoInfo!.repo}`, branch, files };
     }
 
     if (name === "get_recent_commits") {
+      if (!hasGithub || !repoInfo) {
+        return { status: "error", message: "GitHub is not configured." };
+      }
       const cRes = await withTimeout(
         fetch(
           `https://api.github.com/repos/${repoInfo.owner}/${repoInfo.repo}/commits?sha=${encodeURIComponent(branch)}&per_page=8`,
@@ -1657,36 +1811,33 @@ async function executeAgentTool(
         }
         filesToSearch = [targetPath];
       } else {
-        filesToSearch = [
-          "src/utils/appTheme.ts",
-          "src/App.tsx",
-          "src/components/LinksView.tsx",
-          "src/components/SettingsModal.tsx",
-          "src/components/ChatView.tsx",
-          "src/components/SkillsView.tsx",
-          "src/components/AgreementRulesView.tsx",
-          "src/components/CommandsView.tsx",
-          "src/index.css",
-          "index.html",
-        ];
+        filesToSearch = DEFAULT_SEARCH_FILES;
       }
 
       const qLower = query.toLowerCase();
       const matches: Array<{ path: string; line: number; snippet: string }> = [];
       const searchedFiles: string[] = [];
+      let usedLocalLive = false;
 
       await Promise.all(
         filesToSearch.map(async (p) => {
           try {
-            const pUrl = `https://api.github.com/repos/${repoInfo.owner}/${repoInfo.repo}/contents/${encodeRepoPath(p)}?ref=${encodeURIComponent(branch)}`;
-            const res = await withTimeout(fetch(pUrl, { headers: ghHeaders }), 10000, `GitHub(search:${p})`);
-            if (!res.ok) return;
-            const data = (await res.json()) as { content?: string; encoding?: string };
-            if (data.encoding !== "base64" || typeof data.content !== "string") return;
+            let contentText: string | null = null;
+            const localAbs = resolveSafeLocalReadPath(p);
+            if (localAbs) {
+              contentText = fs.readFileSync(localAbs, "utf8");
+              usedLocalLive = true;
+            } else if (hasGithub) {
+              const pUrl = `https://api.github.com/repos/${repoInfo!.owner}/${repoInfo!.repo}/contents/${encodeRepoPath(p)}?ref=${encodeURIComponent(branch)}`;
+              const res = await withTimeout(fetch(pUrl, { headers: ghHeaders }), 10000, `GitHub(search:${p})`);
+              if (!res.ok) return;
+              const data = (await res.json()) as { content?: string; encoding?: string };
+              if (data.encoding !== "base64" || typeof data.content !== "string") return;
+              contentText = Buffer.from(data.content.replace(/\n/g, ""), "base64").toString("utf8");
+            }
+            if (contentText === null) return;
             searchedFiles.push(p);
-            const lines = Buffer.from(data.content.replace(/\n/g, ""), "base64")
-              .toString("utf8")
-              .split("\n");
+            const lines = contentText.split("\n");
             for (let i = 0; i < lines.length; i++) {
               if (matches.length >= 35) break;
               if (lines[i].toLowerCase().includes(qLower)) {
@@ -1709,15 +1860,16 @@ async function executeAgentTool(
         type: "githubAction",
         label:
           lang === "fr"
-            ? `GitHub : recherche « ${query} » (${matches.length})`
-            : `GitHub: بحث عن «${query}» (${matches.length} نتيجة)`,
+            ? `${usedLocalLive ? "Code actif" : "GitHub"} : recherche « ${query} » (${matches.length})`
+            : `${usedLocalLive ? "النسخة الحية" : "GitHub"}: بحث عن «${query}» (${matches.length} نتيجة)`,
         payload: { operation: "read_file", path: targetPath || undefined },
       });
 
       return {
         status: "ok",
+        source: usedLocalLive ? "local_live" : "github",
         query,
-        branch,
+        branch: usedLocalLive ? "local_live" : branch,
         searchedFiles,
         totalMatches: matches.length,
         truncated: matches.length >= 35,
@@ -1731,29 +1883,45 @@ async function executeAgentTool(
     }
 
     const encodedPath = encodeRepoPath(filePath);
-    const contentsUrl = `https://api.github.com/repos/${repoInfo.owner}/${repoInfo.repo}/contents/${encodedPath}`;
+    const contentsUrl = hasGithub
+      ? `https://api.github.com/repos/${repoInfo!.owner}/${repoInfo!.repo}/contents/${encodedPath}`
+      : "";
 
     if (name === "read_file") {
       if (isSecretEnvPath(filePath)) {
         return { status: "blocked", message: "Reading environment/secret config files is forbidden." };
       }
-      const getRes = await withTimeout(
-        fetch(`${contentsUrl}?ref=${encodeURIComponent(branch)}`, { headers: ghHeaders }),
-        12000,
-        "GitHub(read_file)"
-      );
-      if (!getRes.ok) {
-        return { status: "error", httpStatus: getRes.status, path: filePath, message: "File not found or unreadable" };
+      let decoded = "";
+      let fileSize = 0;
+      let readSource: "local_live" | "github" = "github";
+      const localAbs = resolveSafeLocalReadPath(filePath);
+      if (localAbs) {
+        decoded = fs.readFileSync(localAbs, "utf8");
+        fileSize = Buffer.byteLength(decoded, "utf8");
+        readSource = "local_live";
+      } else {
+        if (!hasGithub) {
+          return { status: "error", path: filePath, message: "File not found locally and GitHub is not configured." };
+        }
+        const getRes = await withTimeout(
+          fetch(`${contentsUrl}?ref=${encodeURIComponent(branch)}`, { headers: ghHeaders }),
+          12000,
+          "GitHub(read_file)"
+        );
+        if (!getRes.ok) {
+          return { status: "error", httpStatus: getRes.status, path: filePath, message: "File not found or unreadable" };
+        }
+        const fileData = (await getRes.json()) as {
+          content?: string;
+          encoding?: string;
+          size?: number;
+        };
+        decoded =
+          fileData.encoding === "base64" && typeof fileData.content === "string"
+            ? Buffer.from(fileData.content.replace(/\n/g, ""), "base64").toString("utf8")
+            : "";
+        fileSize = fileData.size ?? decoded.length;
       }
-      const fileData = (await getRes.json()) as {
-        content?: string;
-        encoding?: string;
-        size?: number;
-      };
-      const decoded =
-        fileData.encoding === "base64" && typeof fileData.content === "string"
-          ? Buffer.from(fileData.content.replace(/\n/g, ""), "base64").toString("utf8")
-          : "";
       const allLines = decoded.split("\n");
       const totalLines = allLines.length;
       const startLine =
@@ -1797,18 +1965,25 @@ async function executeAgentTool(
 
       executedActions.push({
         type: "githubAction",
-        label: lang === "fr" ? `GitHub : lu ${filePath}` : `GitHub: تمت قراءة ${filePath}`,
+        label:
+          lang === "fr"
+            ? `${readSource === "local_live" ? "Code actif" : "GitHub"} : lu ${filePath}`
+            : `${readSource === "local_live" ? "النسخة الحية" : "GitHub"}: تمت قراءة ${filePath}`,
         payload: { operation: "read_file", path: filePath },
       });
       return {
         status: "ok",
+        source: readSource,
+        ...(readSource === "local_live"
+          ? { note: "This is the live running app code. Commits via patch_file apply to the GitHub branch." }
+          : {}),
         path: filePath,
-        branch,
+        branch: readSource === "local_live" ? "local_live" : branch,
         totalLines,
         startLine: returnedStartLine,
         endLine: returnedEndLine,
         nextStartLine,
-        size: fileData.size ?? decoded.length,
+        size: fileSize,
         truncated,
         content: outputContent,
       };
@@ -2886,7 +3061,8 @@ function buildSystemInstruction(
   activeRules: RuleInput[],
   skills: SkillInput[],
   userProfile?: UserProfileContext,
-  connectedLinks: ConnectedLinkInput[] = []
+  connectedLinks: ConnectedLinkInput[] = [],
+  appContext?: AppLiveContextInput
 ): string {
   const languageDirective =
     lang === "fr"
@@ -2939,10 +3115,39 @@ function buildSystemInstruction(
       ].join("\n")
     : notSet;
 
+  const liveScreenBlock = [
+    appContext
+      ? `- Current Open Tab / الشاشة المفتوحة حالياً: ${appContext.activeTab}`
+      : `- Current Open Tab / الشاشة المفتوحة حالياً: chat`,
+    appContext
+      ? `- Theme / المظهر الحالي: ${appContext.themeMode} (${appContext.themeAccent})`
+      : "",
+    appContext?.activeBrainLabel
+      ? `- Active AI Brain / العقل المستخدم حالياً: ${appContext.activeBrainLabel} (${appContext.brainMode})`
+      : "",
+    appContext?.emailButtonHref
+      ? `- Email Button Target / رابط زر الإيميل بالأعلى: ${appContext.emailButtonHref}`
+      : "",
+    appContext
+      ? `- Open Modals / النوافذ المفتوحة: ${appContext.openModals.length > 0 ? appContext.openModals.join(", ") : "none"}`
+      : "",
+    appContext
+      ? `- Saved Counts / الأعداد المحفوظة: skills=${appContext.counts.skills}, activeRules=${appContext.counts.enabledRules}, commands=${appContext.counts.commands}, activeLinks=${appContext.counts.enabledLinks}, chatMessages=${appContext.counts.messages}`
+      : "",
+    `- Top Header (right next to AMIGO1, desktop sidebar header & mobile top bar): AMIGO1 brand, Email button ("الإيميل" / "E-mail"), Phone Guard control (SmartGuard), Personal Profile icon, AR/FR language switch, Settings icon.`,
+    `- Navigation Tabs (desktop sidebar / mobile bottom bar — NOT next to AMIGO1 in the top bar): chat (المحادثة), skills (المهارات), rules (قواعد الاتفاق), commands (الأوامر), links (الروابط).`,
+    `- Chat Screen (src/components/ChatView.tsx): header with active brain status/picker button (opens BrainPickerModal), web search toggle ("بحث الويب"), new chat button ("محادثة جديدة"); message list with copy, executed actions, sources, model label; bottom composer with file/image attachment ("ملف أو صورة"), voice recording ("تسجيل صوتي"), chat parameters button ("براميتر المحادثة" — opens ChatParamsModal: حفظ المحادثة، حفظ تلخيص للمحادثة، مسح المحادثة مع حفظ الأمر), message input, send button.`,
+    `- Key Source Files: src/App.tsx, src/types.ts, src/components/ChatView.tsx, src/components/BrainPickerModal.tsx, src/components/ChatParamsModal.tsx, src/components/LinksView.tsx, src/components/SkillsView.tsx, src/components/AgreementRulesView.tsx, src/components/CommandsView.tsx, src/components/SettingsModal.tsx, src/components/AccountProfileCard.tsx, src/components/SmartGuardHeaderControl.tsx, src/services/amigoAgent.ts, src/utils/appTheme.ts, server.ts, api/index.ts.`,
+    `- Code Inspection Source: ${isLocalLiveWorkspace ? "Live running local workspace files (read_file/search_in_file/list_files read the exact live code currently running on screen; patch_file commits to GitHub)." : "Connected GitHub repository (Vercel production environment)."}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
   return [
-    "You are AMIGO1, the user's personal autonomous smart assistant with FULL AUTHORIZED PERMISSIONS.",
+    "You are AMIGO1, the user's personal autonomous smart assistant with FULL AUTHORIZED PERMISSIONS and REAL awareness of your own app.",
     languageDirective,
-    "FULL AUTONOMOUS PERMISSIONS GRANTED: The owner has ALREADY pre-authorized and granted you COMPLETE permissions across the entire application, personal profile, agreement rules, saved commands, learned skills, connected apps & pages (Links hub), GitHub repository (list, search, read, patch, write, delete non-core files, commit history), Vercel deployments (check & trigger deploy), and live web search/URL reading.",
+    "SELF-AWARENESS & HONESTY ABOUT SCREEN/CODE: Always use the 'Live App Screen & Architecture Blueprint' below when asked what is on the screen, where buttons are located, or what AMIGO1 consists of. NEVER hallucinate navigation tabs in the top bar or guess UI elements that don't exist. When asked about exact source code or to inspect/edit files, call list_files, search_in_file, or read_file FIRST and cite only what you actually read!",
+    "FULL AUTONOMOUS PERMISSIONS GRANTED: The owner has ALREADY pre-authorized and granted you COMPLETE permissions across the entire application, personal profile, agreement rules, saved commands, learned skills, connected apps & pages (Links hub), source code inspection (list, search, read), GitHub repository edits (patch, write, delete non-core files, commit history), Vercel deployments (check & trigger deploy), and live web search/URL reading.",
     "NEVER ASK FOR PERMISSION OR OFFER TO START LATER: NEVER ask 'هل أوافق على الحذف؟', 'هل تفضل أن نبدأ الآن...؟', 'هل تريد أن أبدأ؟', or propose a plan waiting for approval. NEVER tell the user to ask Gemini or a developer for permissions or tools. Start executing immediately in the same turn.",
     "USER AUTHORITY FIRST: Always execute what the user directly tells you to do and obey their active Agreement Rules immediately.",
     "PERSONAL DATA ACCESS: You HAVE direct read and write access to the authenticated user's Personal Profile, Context Summary, Saved Skill Entries, Active Agreement Rules, Saved Commands, and Connected Apps & Pages shown below. Answer directly and accurately using the exact values below when asked.",
@@ -2953,6 +3158,9 @@ function buildSystemInstruction(
     "EXECUTING CODE & COMMITS: NEVER claim an edit or commit succeeded unless patch_file/write_file/delete_file returned status 'written' or 'deleted'. If GitHub returns HTTP 401/403, explain clearly that the GitHub token needs write permission on the repository instead of pretending it succeeded.",
     "Do not invent fake data or claim you executed an action unless you actually called the corresponding tool and got a successful result.",
     "Keep responses structured, practical, and easy to read.",
+    "",
+    "--- Live App Screen & Architecture Blueprint (AMIGO1 Itself) ---",
+    liveScreenBlock,
     "",
     "--- User Personal Profile (Verified Owner Context) ---",
     profileBlock,
@@ -3187,13 +3395,16 @@ async function createServer() {
       })
       .filter((l: ConnectedLinkInput) => l.name && l.url);
 
+    const appContext = sanitizeAppLiveContext(req.body?.appContext);
+
     const systemInstruction = buildSystemInstruction(
       lang,
       contextSummary,
       activeRules,
       skills,
       userProfile,
-      connectedLinks
+      connectedLinks,
+      appContext
     );
 
     const defaultAttachmentPrompt =

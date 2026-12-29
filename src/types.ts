@@ -234,6 +234,23 @@ export interface AgentUserProfileContext {
   protectionMode?: string;
 }
 
+export interface AppLiveContext {
+  activeTab: AppTab;
+  themeMode: "light" | "dark";
+  themeAccent: string;
+  activeBrainLabel?: string;
+  brainMode: BrainSelectionMode;
+  emailButtonHref?: string;
+  openModals: string[];
+  counts: {
+    skills: number;
+    enabledRules: number;
+    commands: number;
+    enabledLinks: number;
+    messages: number;
+  };
+}
+
 export interface GroundingSource {
   url: string;
   title?: string;

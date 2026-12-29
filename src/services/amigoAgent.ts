@@ -2,6 +2,7 @@ import type {
   AgentUserProfileContext,
   AgreementRule,
   AppLang,
+  AppLiveContext,
   AppTab,
   BrainPreference,
   BrainSelectionMode,
@@ -102,7 +103,8 @@ export async function askAmigoAgent(
   useWebSearch = false,
   userProfile?: AgentUserProfileContext,
   connectedLinks: ConnectedLink[] = [],
-  brainPreference?: BrainPreference
+  brainPreference?: BrainPreference,
+  appContext?: AppLiveContext
 ): Promise<AgentResult> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 95000);
@@ -117,6 +119,7 @@ export async function askAmigoAgent(
         contextSummary,
         userProfile,
         ...(brainPreference ? { brainPreference } : {}),
+        ...(appContext ? { appContext } : {}),
         messages: messages.map((m) => ({
           sender: m.sender,
           text: m.text,

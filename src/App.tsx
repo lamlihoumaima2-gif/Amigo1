@@ -45,6 +45,7 @@ import {
   type AgentUserProfileContext,
   type AgreementRule,
   type AppLang,
+  type AppLiveContext,
   type AppTab,
   type BrainPreference,
   type ChatMessage,
@@ -647,6 +648,73 @@ export default function App() {
     };
   };
 
+  const activeEmail = (accountProfile.email || firebaseUser?.email || "").trim();
+  const emailHref = (() => {
+    const emailLink = connectedLinks.find(
+      (l) =>
+        l.enabled &&
+        /(mail\.google|outlook\.|hotmail\.|yahoo\.|proton\.|icloud\.com\/mail|gmail|بريد|ايميل|إيميل|email|webmail)/i.test(
+          `${l.name} ${l.url}`
+        ) &&
+        normalizeSafeLinkUrl(l.url)
+    );
+    if (emailLink) {
+      const safeUrl = normalizeSafeLinkUrl(emailLink.url);
+      if (safeUrl) return safeUrl;
+    }
+    const lower = activeEmail.toLowerCase();
+    if (lower.endsWith("@gmail.com") || lower.endsWith("@googlemail.com")) {
+      return "https://mail.google.com/mail/u/0/#inbox";
+    }
+    if (
+      lower.includes("@outlook.") ||
+      lower.includes("@hotmail.") ||
+      lower.includes("@live.")
+    ) {
+      return "https://outlook.live.com/mail/0/inbox";
+    }
+    if (lower.includes("@yahoo.")) {
+      return "https://mail.yahoo.com/";
+    }
+    if (lower.includes("@proton.") || lower.includes("@protonmail.")) {
+      return "https://mail.proton.me/";
+    }
+    if (lower.includes("@icloud.") || lower.includes("@me.com")) {
+      return "https://www.icloud.com/mail";
+    }
+    if (activeEmail) {
+      return `mailto:${encodeURIComponent(activeEmail)}`;
+    }
+    return "https://mail.google.com/";
+  })();
+  const emailTooltip = activeEmail
+    ? `${copy.openEmailBtn} (${activeEmail})`
+    : copy.openEmailBtn;
+
+  const buildAppLiveContext = (): AppLiveContext => {
+    const openModals: string[] = [];
+    if (settingsOpen) openModals.push("settings");
+    if (brainPickerOpen) openModals.push("brainPicker");
+    if (chatParamsOpen) openModals.push("chatParams");
+    if (accountModalOpen) openModals.push("accountProfile");
+    return {
+      activeTab,
+      themeMode: appTheme.mode,
+      themeAccent: appTheme.accent === "custom" ? appTheme.customHex || "custom" : appTheme.accent,
+      activeBrainLabel: activeBrain?.modelLabel || activeBrain?.provider,
+      brainMode: brainPreference.mode,
+      emailButtonHref: emailHref,
+      openModals,
+      counts: {
+        skills: skills.length,
+        enabledRules: agreementRules.filter((r) => r.enabled).length,
+        commands: commands.length,
+        enabledLinks: connectedLinks.filter((l) => l.enabled).length,
+        messages: messages.length,
+      },
+    };
+  };
+
   const applyProfilePatchFromAgent = (patch: {
     fullName?: string;
     phone?: string;
@@ -1098,7 +1166,8 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
         useWebSearch,
         buildUserProfileContext(),
         connectedLinks,
-        brainPreference
+        brainPreference,
+        buildAppLiveContext()
       );
 
       if (result.provider && result.model) {
@@ -1207,49 +1276,6 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
       count: connectedLinks.filter((l) => l.enabled).length,
     },
   ];
-
-  const activeEmail = (accountProfile.email || firebaseUser?.email || "").trim();
-  const emailHref = (() => {
-    const emailLink = connectedLinks.find(
-      (l) =>
-        l.enabled &&
-        /(mail\.google|outlook\.|hotmail\.|yahoo\.|proton\.|icloud\.com\/mail|gmail|بريد|ايميل|إيميل|email|webmail)/i.test(
-          `${l.name} ${l.url}`
-        ) &&
-        normalizeSafeLinkUrl(l.url)
-    );
-    if (emailLink) {
-      const safeUrl = normalizeSafeLinkUrl(emailLink.url);
-      if (safeUrl) return safeUrl;
-    }
-    const lower = activeEmail.toLowerCase();
-    if (lower.endsWith("@gmail.com") || lower.endsWith("@googlemail.com")) {
-      return "https://mail.google.com/mail/u/0/#inbox";
-    }
-    if (
-      lower.includes("@outlook.") ||
-      lower.includes("@hotmail.") ||
-      lower.includes("@live.")
-    ) {
-      return "https://outlook.live.com/mail/0/inbox";
-    }
-    if (lower.includes("@yahoo.")) {
-      return "https://mail.yahoo.com/";
-    }
-    if (lower.includes("@proton.") || lower.includes("@protonmail.")) {
-      return "https://mail.proton.me/";
-    }
-    if (lower.includes("@icloud.") || lower.includes("@me.com")) {
-      return "https://www.icloud.com/mail";
-    }
-    if (activeEmail) {
-      return `mailto:${encodeURIComponent(activeEmail)}`;
-    }
-    return "https://mail.google.com/";
-  })();
-  const emailTooltip = activeEmail
-    ? `${copy.openEmailBtn} (${activeEmail})`
-    : copy.openEmailBtn;
 
   return (
     <ErrorBoundary lang={lang}>
