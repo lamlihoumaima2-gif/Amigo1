@@ -5,6 +5,7 @@ import {
   Cpu,
   Globe,
   Link2,
+  Mail,
   ScrollText,
   Settings,
   Terminal,
@@ -1207,6 +1208,49 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
     },
   ];
 
+  const activeEmail = (accountProfile.email || firebaseUser?.email || "").trim();
+  const emailHref = (() => {
+    const emailLink = connectedLinks.find(
+      (l) =>
+        l.enabled &&
+        /(mail\.google|outlook\.|hotmail\.|yahoo\.|proton\.|icloud\.com\/mail|gmail|بريد|ايميل|إيميل|email|webmail)/i.test(
+          `${l.name} ${l.url}`
+        ) &&
+        normalizeSafeLinkUrl(l.url)
+    );
+    if (emailLink) {
+      const safeUrl = normalizeSafeLinkUrl(emailLink.url);
+      if (safeUrl) return safeUrl;
+    }
+    const lower = activeEmail.toLowerCase();
+    if (lower.endsWith("@gmail.com") || lower.endsWith("@googlemail.com")) {
+      return "https://mail.google.com/mail/u/0/#inbox";
+    }
+    if (
+      lower.includes("@outlook.") ||
+      lower.includes("@hotmail.") ||
+      lower.includes("@live.")
+    ) {
+      return "https://outlook.live.com/mail/0/inbox";
+    }
+    if (lower.includes("@yahoo.")) {
+      return "https://mail.yahoo.com/";
+    }
+    if (lower.includes("@proton.") || lower.includes("@protonmail.")) {
+      return "https://mail.proton.me/";
+    }
+    if (lower.includes("@icloud.") || lower.includes("@me.com")) {
+      return "https://www.icloud.com/mail";
+    }
+    if (activeEmail) {
+      return `mailto:${encodeURIComponent(activeEmail)}`;
+    }
+    return "https://mail.google.com/";
+  })();
+  const emailTooltip = activeEmail
+    ? `${copy.openEmailBtn} (${activeEmail})`
+    : copy.openEmailBtn;
+
   return (
     <ErrorBoundary lang={lang}>
       <AuthOnboardingGate
@@ -1231,9 +1275,22 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
         <aside className="hidden lg:flex lg:flex-col lg:w-64 bg-white border-e border-slate-200 shrink-0">
           <div className="px-5 py-4 bg-blue-700 text-white space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0">
-                {copy.brand}
-              </span>
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0">
+                  {copy.brand}
+                </span>
+                <a
+                  href={emailHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={emailTooltip}
+                  title={emailTooltip}
+                  className="inline-flex items-center justify-center gap-1.5 px-2 py-1 text-xs font-medium text-blue-50 hover:text-white bg-white/10 hover:bg-white/20 border border-white/20 rounded-lg transition-colors min-h-[32px] whitespace-nowrap shrink-0"
+                >
+                  <Mail className="w-3.5 h-3.5 shrink-0" />
+                  <span>{copy.openEmailShort}</span>
+                </a>
+              </div>
               <button
                 type="button"
                 onClick={() => setAccountModalOpen(true)}
@@ -1338,9 +1395,22 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
 
         {/* Mobile Blue Top Bar */}
         <header className="lg:hidden sticky top-0 z-30 h-14 px-2 sm:px-3 bg-blue-700 text-white shadow-sm flex items-center justify-between gap-1.5 shrink-0">
-          <span className="text-sm sm:text-base font-bold tracking-tight text-white whitespace-nowrap shrink-0">
-            {copy.brand}
-          </span>
+          <div className="flex items-center gap-1.5 min-w-0 shrink-0">
+            <span className="text-sm sm:text-base font-bold tracking-tight text-white whitespace-nowrap shrink-0">
+              {copy.brand}
+            </span>
+            <a
+              href={emailHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={emailTooltip}
+              title={emailTooltip}
+              className="inline-flex items-center justify-center gap-1 px-2 py-1 text-[11px] sm:text-xs font-medium text-blue-50 hover:text-white bg-white/10 hover:bg-white/20 border border-white/20 rounded-lg transition-colors min-h-[30px] whitespace-nowrap shrink-0"
+            >
+              <Mail className="w-3.5 h-3.5 shrink-0" />
+              <span>{copy.openEmailShort}</span>
+            </a>
+          </div>
           <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
             <SmartGuardHeaderControl
               lang={lang}

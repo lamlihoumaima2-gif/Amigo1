@@ -336,6 +336,8 @@ export interface SystemKeysStatus {
 
 export interface AppCopy {
   brand: string;
+  openEmailBtn: string;
+  openEmailShort: string;
   langSwitch: string;
   welcome: string;
   navChat: string;
@@ -448,6 +450,8 @@ export interface AppCopy {
 export const COPY: Record<AppLang, AppCopy> = {
   ar: {
     brand: "AMIGO1",
+    openEmailBtn: "فتح الإيميل",
+    openEmailShort: "الإيميل",
     langSwitch: "FR",
     welcome:
       "مرحباً! أنا AMIGO1 مساعدك الشخصي الذكي. يمكنني البحث في الويب، وتذكّر قواعد الاتفاق الخاصة بك، وحفظ أوامرك الجاهزة، وبناء مهارات جديدة مخصصة لك. كيف أساعدك اليوم؟",
@@ -564,6 +568,8 @@ export const COPY: Record<AppLang, AppCopy> = {
   },
   fr: {
     brand: "AMIGO1",
+    openEmailBtn: "Ouvrir l'e-mail",
+    openEmailShort: "E-mail",
     langSwitch: "AR",
     welcome:
       "Bonjour ! Je suis AMIGO1, votre assistant personnel intelligent. Je peux effectuer des recherches web, retenir vos règles d'accord, enregistrer vos commandes rapides et construire de nouvelles compétences sur mesure. Comment puis-je vous aider ?",
