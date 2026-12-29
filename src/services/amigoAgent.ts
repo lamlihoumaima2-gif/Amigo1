@@ -57,12 +57,15 @@ export async function askAmigoAgent(
     };
 
     if (!response.ok) {
+      const statusHint = response.status === 404 || response.status === 405
+        ? lang === "fr"
+          ? "Le serveur API est introuvable sur cet hébergement (vérifiez le déploiement /api)."
+          : "خادم المحادثة (/api) غير متاح على هذه الاستضافة حالياً. يرجى رفع آخر تحديث إلى GitHub والتأكد من إعادة النشر على Vercel."
+        : lang === "fr"
+          ? `Impossible de contacter AMIGO1 pour le moment (HTTP ${response.status}).`
+          : `تعذّر الاتصال بـ AMIGO1 حالياً (رمز الخطأ ${response.status}).`;
       return {
-        reply:
-          data.error ||
-          (lang === "fr"
-            ? "Impossible de contacter AMIGO1 pour le moment."
-            : "تعذّر الاتصال بـ AMIGO1 حالياً."),
+        reply: data.error || statusHint,
         actions: [],
         sources: [],
         isError: true,

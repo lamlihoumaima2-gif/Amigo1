@@ -199,7 +199,7 @@ export function ChatView({
             onChange={(e) => onInputChange(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={copy.chatPlaceholder}
-            className="flex-1 resize-none px-4 py-2.5 text-sm bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600 focus:bg-white max-h-32 min-h-[44px]"
+            className="flex-1 resize-none px-4 py-2.5 text-sm leading-relaxed bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600 focus:bg-white max-h-32 min-h-[48px] placeholder:truncate"
           />
           <button
             type="button"
