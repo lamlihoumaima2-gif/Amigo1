@@ -1,6 +1,12 @@
 import { useState } from "react";
 import { Download, Globe, LogOut, Trash2, X } from "lucide-react";
-import type { AppCopy, AppLang } from "../types";
+import type {
+  ActiveBrainState,
+  AppCopy,
+  AppLang,
+  SystemKeysStatus,
+} from "../types";
+import { ActiveBrainStatusCard } from "./ActiveBrainStatusCard";
 import { PWAInstallButton } from "./PWAInstallButton";
 
 interface SettingsModalProps {
@@ -8,6 +14,10 @@ interface SettingsModalProps {
   lang: AppLang;
   copy: AppCopy;
   userEmail: string;
+  activeBrain: ActiveBrainState | null;
+  keysStatus: SystemKeysStatus | null;
+  keysStatusLoading: boolean;
+  onRefreshKeysStatus: () => void;
   onSignOut: () => void;
   onClose: () => void;
   onToggleLang: () => void;
@@ -20,6 +30,10 @@ export function SettingsModal({
   lang,
   copy,
   userEmail,
+  activeBrain,
+  keysStatus,
+  keysStatusLoading,
+  onRefreshKeysStatus,
   onSignOut,
   onClose,
   onToggleLang,
@@ -40,7 +54,7 @@ export function SettingsModal({
     >
       <div
         dir={lang === "fr" ? "ltr" : "rtl"}
-        className="w-full max-w-md bg-white text-slate-900 border border-slate-200 rounded-2xl p-6 space-y-5 shadow-xl"
+        className="w-full max-w-lg max-h-[90dvh] overflow-y-auto bg-white text-slate-900 border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5 shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
@@ -61,6 +75,14 @@ export function SettingsModal({
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        <ActiveBrainStatusCard
+          lang={lang}
+          activeBrain={activeBrain}
+          status={keysStatus}
+          loading={keysStatusLoading}
+          onRefresh={onRefreshKeysStatus}
+        />
 
         <div className="divide-y divide-slate-100">
           <div className="py-3.5 flex items-center justify-between gap-4">

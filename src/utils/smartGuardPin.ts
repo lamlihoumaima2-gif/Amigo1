@@ -3,10 +3,21 @@ export const SMART_GUARD_CHANGE_EVENT = "amigo:smart-guard-change";
 
 const PROFILE_STORAGE_KEY = "amigo_account_profile";
 const GUARD_STORAGE_KEY = "amigo_smart_guard_state";
+const LAST_ACTIVITY_KEY = "amigo_smart_guard_last_activity";
 
 export type SaveLocation = "phone" | "cloud" | "both";
 export type AppCodeFormat = "at_hash" | "hash_at";
 export type ProtectionMode = "off" | "junior" | "senior" | "app_code";
+export type InstantCodeWindow = 30 | 40 | 50;
+export type AfterUnlockBehavior = "keep_open" | "auto_10m";
+
+export interface PhoneGuardChecks {
+  postalCode: boolean;
+  phoneLast3: boolean;
+  instantCode: boolean;
+  personalCode: boolean;
+  triangleSlider: boolean;
+}
 
 export interface AccountProfile {
   uid?: string;
@@ -35,11 +46,24 @@ export interface SmartGuardState {
   qrLockEnabled: boolean;
   biometricEnabled: boolean;
   biometricCredentialId: string;
+  patternHash: string;
+  patternSalt: string;
   gpsEnabled: boolean;
   gpsLat: number | null;
   gpsLng: number | null;
   gpsRadiusKm: number;
+  afterUnlock: AfterUnlockBehavior;
+  instantCodeSeconds: InstantCodeWindow;
+  checks: PhoneGuardChecks;
 }
+
+export const DEFAULT_CHECKS: PhoneGuardChecks = {
+  postalCode: true,
+  phoneLast3: true,
+  instantCode: true,
+  personalCode: true,
+  triangleSlider: true,
+};
 
 const DEFAULT_PROFILE: AccountProfile = {
   email: "",
@@ -67,10 +91,15 @@ const DEFAULT_GUARD: SmartGuardState = {
   qrLockEnabled: false,
   biometricEnabled: false,
   biometricCredentialId: "",
+  patternHash: "",
+  patternSalt: "",
   gpsEnabled: false,
   gpsLat: null,
   gpsLng: null,
-  gpsRadiusKm: 5,
+  gpsRadiusKm: 2,
+  afterUnlock: "auto_10m",
+  instantCodeSeconds: 30,
+  checks: { ...DEFAULT_CHECKS },
 };
 
 function generateHexSalt(byteLen = 16): string {
@@ -94,6 +123,68 @@ export function formatAppCodeDisplay(
   format: AppCodeFormat
 ): string {
   return format === "at_hash" ? `@${digits}#` : `#${digits}@`;
+}
+
+/** Deterministic local rotating 3-digit instant code for the active time window */
+export function getInstantCodeInfo(
+  windowSeconds: InstantCodeWindow = 30,
+  nowMs = Date.now()
+): { code: string; remainingSeconds: number; windowIndex: number } {
+  const safeWindow =
+    windowSeconds === 40 || windowSeconds === 50 ? windowSeconds : 30;
+  const epochSeconds = Math.floor(nowMs / 1000);
+  const windowIndex = Math.floor(epochSeconds / safeWindow);
+  const remainingSeconds = safeWindow - (epochSeconds % safeWindow);
+
+  // Simple deterministic mixer scoped to this window (no hardcoded PIN)
+  let h = (windowIndex * 2654435761) >>> 0;
+  h ^= h >>> 16;
+  h = Math.imul(h, 2246822507) >>> 0;
+  h ^= h >>> 13;
+  const numeric = 100 + (h % 900);
+  return {
+    code: String(numeric),
+    remainingSeconds,
+    windowIndex,
+  };
+}
+
+export function haversineDistanceKm(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number
+): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) *
+      Math.cos(toRad(lat2)) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c;
+}
+
+export function touchSmartGuardActivity(nowMs = Date.now()): void {
+  try {
+    localStorage.setItem(LAST_ACTIVITY_KEY, String(nowMs));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function getSmartGuardLastActivity(): number {
+  try {
+    const raw = localStorage.getItem(LAST_ACTIVITY_KEY);
+    const num = raw ? Number(raw) : 0;
+    return Number.isFinite(num) && num > 0 ? num : Date.now();
+  } catch {
+    return Date.now();
+  }
 }
 
 export function loadAccountProfile(): AccountProfile {
@@ -139,6 +230,8 @@ export function hasConfiguredProtection(state: SmartGuardState): boolean {
     (state.pinHash && state.salt) ||
       (state.appCodeHash && state.appCodeSalt) ||
       (state.qrLockEnabled && state.qrAccessCode) ||
+      (state.patternHash && state.patternSalt) ||
+      state.biometricEnabled ||
       state.protectionMode !== "off"
   );
 }
@@ -146,11 +239,12 @@ export function hasConfiguredProtection(state: SmartGuardState): boolean {
 export function loadSmartGuardState(): SmartGuardState {
   try {
     const raw = localStorage.getItem(GUARD_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_GUARD };
+    if (!raw) return { ...DEFAULT_GUARD, checks: { ...DEFAULT_CHECKS } };
     const parsed = JSON.parse(raw) as Partial<SmartGuardState>;
     const hasPin = Boolean(parsed.pinHash && parsed.salt);
     const hasAppCode = Boolean(parsed.appCodeHash && parsed.appCodeSalt);
     const qrLockEnabled = Boolean(parsed.qrLockEnabled && parsed.qrAccessCode);
+    const biometricEnabled = Boolean(parsed.biometricEnabled);
     const protectionMode: ProtectionMode =
       parsed.protectionMode === "junior" ||
       parsed.protectionMode === "senior" ||
@@ -159,9 +253,45 @@ export function loadSmartGuardState(): SmartGuardState {
         : "off";
     const appCodeFormat: AppCodeFormat =
       parsed.appCodeFormat === "hash_at" ? "hash_at" : "at_hash";
+    const afterUnlock: AfterUnlockBehavior =
+      parsed.afterUnlock === "keep_open" ? "keep_open" : "auto_10m";
+    const instantCodeSeconds: InstantCodeWindow =
+      parsed.instantCodeSeconds === 40 || parsed.instantCodeSeconds === 50
+        ? parsed.instantCodeSeconds
+        : 30;
+    const rawChecks = (parsed.checks ?? {}) as Partial<PhoneGuardChecks>;
+    const checks: PhoneGuardChecks = {
+      postalCode:
+        typeof rawChecks.postalCode === "boolean"
+          ? rawChecks.postalCode
+          : DEFAULT_CHECKS.postalCode,
+      phoneLast3:
+        typeof rawChecks.phoneLast3 === "boolean"
+          ? rawChecks.phoneLast3
+          : DEFAULT_CHECKS.phoneLast3,
+      instantCode:
+        typeof rawChecks.instantCode === "boolean"
+          ? rawChecks.instantCode
+          : DEFAULT_CHECKS.instantCode,
+      personalCode:
+        typeof rawChecks.personalCode === "boolean"
+          ? rawChecks.personalCode
+          : DEFAULT_CHECKS.personalCode,
+      triangleSlider:
+        typeof rawChecks.triangleSlider === "boolean"
+          ? rawChecks.triangleSlider
+          : DEFAULT_CHECKS.triangleSlider,
+    };
+
     const paused = Boolean(parsed.paused);
+    const hasPattern = Boolean(parsed.patternHash && parsed.patternSalt);
     const configured = Boolean(
-      hasPin || hasAppCode || qrLockEnabled || protectionMode !== "off"
+      hasPin ||
+        hasAppCode ||
+        qrLockEnabled ||
+        hasPattern ||
+        biometricEnabled ||
+        protectionMode !== "off"
     );
     const enabled = configured && !paused;
 
@@ -182,11 +312,15 @@ export function loadSmartGuardState(): SmartGuardState {
       qrAccessCode:
         typeof parsed.qrAccessCode === "string" ? parsed.qrAccessCode : "",
       qrLockEnabled,
-      biometricEnabled: Boolean(parsed.biometricEnabled),
+      biometricEnabled,
       biometricCredentialId:
         typeof parsed.biometricCredentialId === "string"
           ? parsed.biometricCredentialId
           : "",
+      patternHash:
+        typeof parsed.patternHash === "string" ? parsed.patternHash : "",
+      patternSalt:
+        typeof parsed.patternSalt === "string" ? parsed.patternSalt : "",
       gpsEnabled: Boolean(
         parsed.gpsEnabled &&
           typeof parsed.gpsLat === "number" &&
@@ -197,10 +331,13 @@ export function loadSmartGuardState(): SmartGuardState {
       gpsRadiusKm:
         typeof parsed.gpsRadiusKm === "number" && parsed.gpsRadiusKm > 0
           ? parsed.gpsRadiusKm
-          : 5,
+          : 2,
+      afterUnlock,
+      instantCodeSeconds,
+      checks,
     };
   } catch {
-    return { ...DEFAULT_GUARD };
+    return { ...DEFAULT_GUARD, checks: { ...DEFAULT_CHECKS } };
   }
 }
 
@@ -227,8 +364,87 @@ function recomputeEnabled(s: SmartGuardState): boolean {
     (s.pinHash && s.salt) ||
       (s.appCodeHash && s.appCodeSalt) ||
       (s.qrLockEnabled && s.qrAccessCode) ||
+      (s.patternHash && s.patternSalt) ||
+      s.biometricEnabled ||
       s.protectionMode !== "off"
   );
+}
+
+export function hasAgreedPersonalCode(state: SmartGuardState): boolean {
+  return Boolean(
+    (state.appCodeHash && state.appCodeSalt) || (state.pinHash && state.salt)
+  );
+}
+
+export async function verifyAgreedPersonalCode(
+  digitsOrFormatted: string,
+  preferredFormat?: AppCodeFormat
+): Promise<boolean> {
+  const state = loadSmartGuardState();
+  if (!hasAgreedPersonalCode(state)) return true;
+  if (state.appCodeHash && state.appCodeSalt) {
+    const ok = await verifyAppCodeSecret(digitsOrFormatted, preferredFormat);
+    if (ok) return true;
+  }
+  if (state.pinHash && state.salt) {
+    const cleaned = digitsOrFormatted.replace(/\D/g, "");
+    if (cleaned) {
+      const candidate = await hashPin(cleaned, state.salt);
+      if (candidate === state.pinHash) return true;
+    }
+  }
+  return false;
+}
+
+export function getAutoLockRemainingMs(
+  state: SmartGuardState,
+  nowMs = Date.now()
+): number | null {
+  if (!state.enabled || state.locked || state.afterUnlock !== "auto_10m") {
+    return null;
+  }
+  const elapsed = nowMs - getSmartGuardLastActivity();
+  return Math.max(0, 10 * 60 * 1000 - elapsed);
+}
+
+export async function setPatternLock(
+  pattern: number[]
+): Promise<SmartGuardState> {
+  const prev = loadSmartGuardState();
+  const patternSalt = generateHexSalt();
+  const patternHash = await hashPin(pattern.join("-"), patternSalt);
+  const next: SmartGuardState = {
+    ...prev,
+    patternHash,
+    patternSalt,
+    enabled: true,
+    paused: false,
+    locked: false,
+    failedAttempts: 0,
+  };
+  touchSmartGuardActivity();
+  saveSmartGuardState(next);
+  return next;
+}
+
+export function clearPatternLock(): SmartGuardState {
+  const prev = loadSmartGuardState();
+  const next: SmartGuardState = {
+    ...prev,
+    patternHash: "",
+    patternSalt: "",
+  };
+  next.enabled = recomputeEnabled(next) && !next.paused;
+  if (!next.enabled) next.locked = false;
+  saveSmartGuardState(next);
+  return next;
+}
+
+export async function verifyPatternLock(pattern: number[]): Promise<boolean> {
+  const state = loadSmartGuardState();
+  if (!state.patternHash || !state.patternSalt) return false;
+  const candidate = await hashPin(pattern.join("-"), state.patternSalt);
+  return candidate === state.patternHash;
 }
 
 export async function setSmartGuardPin(pin: string): Promise<SmartGuardState> {
@@ -244,6 +460,7 @@ export async function setSmartGuardPin(pin: string): Promise<SmartGuardState> {
     locked: false,
     failedAttempts: 0,
   };
+  touchSmartGuardActivity();
   saveSmartGuardState(next);
   return next;
 }
@@ -256,10 +473,36 @@ export async function clearSmartGuardPin(): Promise<SmartGuardState> {
     salt: "",
     failedAttempts: 0,
   };
-  next.enabled = recomputeEnabled(next);
+  next.enabled = recomputeEnabled(next) && !next.paused;
   if (!next.enabled) next.locked = false;
   saveSmartGuardState(next);
   return next;
+}
+
+export async function verifyAppCodeSecret(
+  rawDigitsOrFormatted: string,
+  preferredFormat?: AppCodeFormat
+): Promise<boolean> {
+  const state = loadSmartGuardState();
+  if (!state.appCodeHash || !state.appCodeSalt) return false;
+  const trimmed = rawDigitsOrFormatted.trim();
+  if (!trimmed) return false;
+
+  const fmt = preferredFormat ?? state.appCodeFormat;
+  const digitsOnly = trimmed.replace(/\D/g, "");
+  const candidates = new Set<string>([trimmed]);
+  if (digitsOnly.length >= 4 && digitsOnly.length <= 6) {
+    candidates.add(formatAppCodeDisplay(digitsOnly, fmt));
+    candidates.add(formatAppCodeDisplay(digitsOnly, state.appCodeFormat));
+  }
+
+  for (const candidate of candidates) {
+    const hash = await hashPin(candidate, state.appCodeSalt);
+    if (hash === state.appCodeHash) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export async function setAppCode(
@@ -280,8 +523,26 @@ export async function setAppCode(
     locked: false,
     failedAttempts: 0,
   };
+  touchSmartGuardActivity();
   saveSmartGuardState(next);
   return next;
+}
+
+export async function changeAppCodeWithCheck(
+  currentDigits: string,
+  currentFormat: AppCodeFormat,
+  newDigits: string,
+  newFormat: AppCodeFormat
+): Promise<{ ok: boolean; error?: "wrong_current" }> {
+  const prev = loadSmartGuardState();
+  if (prev.appCodeHash && prev.appCodeSalt) {
+    const matches = await verifyAppCodeSecret(currentDigits, currentFormat);
+    if (!matches) {
+      return { ok: false, error: "wrong_current" };
+    }
+  }
+  await setAppCode(newDigits, newFormat);
+  return { ok: true };
 }
 
 export function setAppCodeFormat(format: AppCodeFormat): SmartGuardState {
@@ -293,13 +554,78 @@ export function setAppCodeFormat(format: AppCodeFormat): SmartGuardState {
 
 export function setProtectionMode(mode: ProtectionMode): SmartGuardState {
   const prev = loadSmartGuardState();
+  let checks = { ...prev.checks };
+  let afterUnlock = prev.afterUnlock;
+
+  if (mode === "junior") {
+    checks = {
+      postalCode: true,
+      phoneLast3: true,
+      instantCode: true,
+      personalCode: true,
+      triangleSlider: true,
+    };
+    afterUnlock = "auto_10m";
+  } else if (mode === "senior") {
+    checks = {
+      postalCode: false,
+      phoneLast3: false,
+      instantCode: false,
+      personalCode: false,
+      triangleSlider: true,
+    };
+    afterUnlock = "keep_open";
+  } else if (mode === "app_code") {
+    checks = {
+      postalCode: false,
+      phoneLast3: false,
+      instantCode: false,
+      personalCode: true,
+      triangleSlider: false,
+    };
+    afterUnlock = "auto_10m";
+  }
+
   const next: SmartGuardState = {
     ...prev,
     protectionMode: mode,
-    paused: mode === "off" ? prev.paused : false,
+    checks,
+    afterUnlock,
+    paused: mode === "off" ? true : false,
   };
   next.enabled = recomputeEnabled(next) && !next.paused;
   if (!next.enabled) next.locked = false;
+  touchSmartGuardActivity();
+  saveSmartGuardState(next);
+  return next;
+}
+
+export function setPhoneGuardCheck(
+  key: keyof PhoneGuardChecks,
+  value: boolean
+): SmartGuardState {
+  const prev = loadSmartGuardState();
+  const next: SmartGuardState = {
+    ...prev,
+    checks: { ...prev.checks, [key]: value },
+  };
+  saveSmartGuardState(next);
+  return next;
+}
+
+export function setAfterUnlock(afterUnlock: AfterUnlockBehavior): SmartGuardState {
+  const prev = loadSmartGuardState();
+  const next: SmartGuardState = { ...prev, afterUnlock };
+  touchSmartGuardActivity();
+  saveSmartGuardState(next);
+  return next;
+}
+
+export function setInstantCodeSeconds(
+  instantCodeSeconds: InstantCodeWindow
+): SmartGuardState {
+  const prev = loadSmartGuardState();
+  const next: SmartGuardState = { ...prev, instantCodeSeconds };
   saveSmartGuardState(next);
   return next;
 }
@@ -342,13 +668,16 @@ export function setQrLockEnabled(qrLockEnabled: boolean): SmartGuardState {
 
 export function setSmartGuardActive(active: boolean): SmartGuardState {
   const prev = loadSmartGuardState();
-  const configured = hasConfiguredProtection(prev);
+  const nextMode: ProtectionMode =
+    active && prev.protectionMode === "off" ? "junior" : prev.protectionMode;
   const next: SmartGuardState = {
     ...prev,
+    protectionMode: nextMode,
     paused: !active,
-    enabled: configured && active,
+    enabled: active,
     locked: active ? prev.locked : false,
   };
+  touchSmartGuardActivity();
   saveSmartGuardState(next);
   return next;
 }
@@ -363,8 +692,70 @@ export function setBiometricEnabled(
     biometricEnabled,
     biometricCredentialId: biometricEnabled ? biometricCredentialId : "",
   };
+  next.enabled = recomputeEnabled(next) && !next.paused;
   saveSmartGuardState(next);
   return next;
+}
+
+function base64UrlToUint8Array(base64Url: string): Uint8Array | null {
+  try {
+    const padded = base64Url.replace(/-/g, "+").replace(/_/g, "/");
+    const padLen = (4 - (padded.length % 4)) % 4;
+    const raw = atob(padded + "=".repeat(padLen));
+    const arr = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) {
+      arr[i] = raw.charCodeAt(i);
+    }
+    return arr;
+  } catch {
+    return null;
+  }
+}
+
+export async function verifyBiometricUnlock(): Promise<{
+  ok: boolean;
+  reason?: "unsupported" | "not_registered" | "cancelled";
+}> {
+  const state = loadSmartGuardState();
+  if (
+    typeof window === "undefined" ||
+    !window.PublicKeyCredential ||
+    !navigator.credentials?.get
+  ) {
+    return { ok: false, reason: "unsupported" };
+  }
+  if (!state.biometricEnabled || !state.biometricCredentialId) {
+    return { ok: false, reason: "not_registered" };
+  }
+  try {
+    const challenge = new Uint8Array(32);
+    crypto.getRandomValues(challenge);
+    const credIdBytes = base64UrlToUint8Array(state.biometricCredentialId);
+    const assertion = await navigator.credentials.get({
+      publicKey: {
+        challenge,
+        timeout: 60000,
+        userVerification: "required",
+        ...(credIdBytes
+          ? {
+              allowCredentials: [
+                {
+                  type: "public-key",
+                  id: credIdBytes.buffer as ArrayBuffer,
+                },
+              ],
+            }
+          : {}),
+      },
+    });
+    if (assertion) {
+      unlockSmartGuardState();
+      return { ok: true };
+    }
+    return { ok: false, reason: "cancelled" };
+  } catch {
+    return { ok: false, reason: "cancelled" };
+  }
 }
 
 export function setGpsZone(
@@ -403,6 +794,12 @@ export function disableGpsZone(): SmartGuardState {
   return next;
 }
 
+export function unlockSmartGuardState(): void {
+  const state = loadSmartGuardState();
+  touchSmartGuardActivity();
+  saveSmartGuardState({ ...state, locked: false, failedAttempts: 0 });
+}
+
 export async function verifySmartGuardPin(secret: string): Promise<boolean> {
   const state = loadSmartGuardState();
   if (!state.enabled) return true;
@@ -412,20 +809,16 @@ export async function verifySmartGuardPin(secret: string): Promise<boolean> {
   if (state.pinHash && state.salt) {
     const pinCandidate = await hashPin(trimmed, state.salt);
     if (pinCandidate === state.pinHash) {
-      saveSmartGuardState({ ...state, locked: false, failedAttempts: 0 });
+      unlockSmartGuardState();
       return true;
     }
   }
 
   // Check formatted App Code (@1234# or #1234@) or raw digits
   if (state.appCodeHash && state.appCodeSalt) {
-    const formatted =
-      trimmed.startsWith("@") || trimmed.startsWith("#")
-        ? trimmed
-        : formatAppCodeDisplay(trimmed, state.appCodeFormat);
-    const appCodeCandidate = await hashPin(formatted, state.appCodeSalt);
-    if (appCodeCandidate === state.appCodeHash) {
-      saveSmartGuardState({ ...state, locked: false, failedAttempts: 0 });
+    const ok = await verifyAppCodeSecret(trimmed);
+    if (ok) {
+      unlockSmartGuardState();
       return true;
     }
   }
@@ -436,12 +829,40 @@ export async function verifySmartGuardPin(secret: string): Promise<boolean> {
     state.qrAccessCode &&
     trimmed.toUpperCase() === state.qrAccessCode.toUpperCase()
   ) {
-    saveSmartGuardState({ ...state, locked: false, failedAttempts: 0 });
+    unlockSmartGuardState();
     return true;
   }
 
   saveSmartGuardState({ ...state, failedAttempts: state.failedAttempts + 1 });
   return false;
+}
+
+export function getActivePhoneGuardRequirements(
+  state: SmartGuardState,
+  profile: AccountProfile
+): {
+  needsPhoneLast3: boolean;
+  expectedPhoneLast3: string;
+  needsPostalCode: boolean;
+  expectedPostalCode: string;
+  needsInstantCode: boolean;
+  needsPersonalCode: boolean;
+  needsSlider: boolean;
+} {
+  const phoneDigits = (profile.phone || "").replace(/\D/g, "");
+  const expectedPhoneLast3 = phoneDigits.length >= 3 ? phoneDigits.slice(-3) : "";
+  const expectedPostalCode = (profile.postalCode || "").trim();
+  const hasAppCode = Boolean(state.appCodeHash && state.appCodeSalt);
+
+  return {
+    needsPhoneLast3: Boolean(state.checks.phoneLast3 && expectedPhoneLast3),
+    expectedPhoneLast3,
+    needsPostalCode: Boolean(state.checks.postalCode && expectedPostalCode),
+    expectedPostalCode,
+    needsInstantCode: Boolean(state.checks.instantCode),
+    needsPersonalCode: Boolean(state.checks.personalCode && hasAppCode),
+    needsSlider: Boolean(state.checks.triangleSlider),
+  };
 }
 
 export function lockSmartGuard(): void {
@@ -454,6 +875,7 @@ export function disableSmartGuard(): void {
   const prev = loadSmartGuardState();
   saveSmartGuardState({
     ...DEFAULT_GUARD,
+    checks: { ...DEFAULT_CHECKS },
     qrAccessCode: prev.qrAccessCode,
   });
 }

@@ -21,9 +21,11 @@ import { SkillsView } from "./components/SkillsView";
 import { SmartGuardGate } from "./components/SmartGuardGate";
 import { SmartGuardHeaderControl } from "./components/SmartGuardHeaderControl";
 import { saveUserProfileToFirestore, signOutUser } from "./firebase";
-import { askAmigoAgent } from "./services/amigoAgent";
+import { askAmigoAgent, fetchSystemKeysStatus } from "./services/amigoAgent";
 import {
   COPY,
+  type ActiveBrainState,
+  type AgentUserProfileContext,
   type AgreementRule,
   type AppLang,
   type AppTab,
@@ -32,10 +34,12 @@ import {
   type LearnedSkill,
   type SavedCommand,
   type SkillEntry,
+  type SystemKeysStatus,
 } from "./types";
 import {
   OPEN_PROFILE_EVENT,
   loadAccountProfile,
+  loadSmartGuardState,
   saveAccountProfile,
   type AccountProfile,
 } from "./utils/smartGuardPin";
@@ -94,6 +98,10 @@ export default function App() {
   );
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const [useWebSearch, setUseWebSearch] = useState(false);
+  const [keysStatus, setKeysStatus] = useState<SystemKeysStatus | null>(null);
+  const [keysStatusLoading, setKeysStatusLoading] = useState(false);
+  const [activeBrain, setActiveBrain] = useState<ActiveBrainState | null>(null);
 
   const [agreementRules, setAgreementRules] = useState<AgreementRule[]>(() =>
     readStorage<AgreementRule[]>("amigo_agreement_rules", [])
@@ -159,12 +167,45 @@ export default function App() {
     return () => window.removeEventListener(OPEN_PROFILE_EVENT, onOpenProfile);
   }, []);
 
+  const refreshKeysStatus = useCallback(async () => {
+    setKeysStatusLoading(true);
+    try {
+      const next = await fetchSystemKeysStatus();
+      if (next) {
+        setKeysStatus(next);
+        setActiveBrain((curr) => curr ?? next.activeDefault ?? null);
+      }
+    } finally {
+      setKeysStatusLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshKeysStatus();
+  }, [refreshKeysStatus]);
+
+  useEffect(() => {
+    if (settingsOpen) {
+      void refreshKeysStatus();
+    }
+  }, [settingsOpen, refreshKeysStatus]);
+
   const handleProfileReady = useCallback(
     (profile: AccountProfile, user: FirebaseUser, existsInCloud: boolean) => {
+      const local = loadAccountProfile();
+      const merged: AccountProfile = {
+        ...local,
+        ...profile,
+        email: profile.email || user.email || local.email,
+        fullName: profile.fullName || local.fullName || user.displayName || "",
+        phone: profile.phone || local.phone || "",
+        postalCode: profile.postalCode || local.postalCode || "",
+        postalAddress: profile.postalAddress || local.postalAddress || "",
+      };
       setFirebaseUser(user);
       setProfileExistsInCloud(existsInCloud);
-      saveAccountProfile(profile);
-      setAccountProfile(profile);
+      saveAccountProfile(merged);
+      setAccountProfile(merged);
     },
     []
   );
@@ -195,9 +236,10 @@ export default function App() {
         profileExistsInCloud
       )
         .then((saved) => {
+          const merged: AccountProfile = { ...next, ...saved };
           setProfileExistsInCloud(true);
-          saveAccountProfile(saved);
-          setAccountProfile(saved);
+          saveAccountProfile(merged);
+          setAccountProfile(merged);
         })
         .catch(() => {
           // Error logged by handleFirestoreError; local profile stays usable until retry
@@ -300,7 +342,52 @@ export default function App() {
     setSkillEntries((prev) => prev.filter((e) => e.id !== entryId));
   };
 
+  const buildUserProfileContext = (): AgentUserProfileContext => {
+    const latestStored = loadAccountProfile();
+    const guard = loadSmartGuardState();
+    return {
+      fullName:
+        accountProfile.fullName ||
+        latestStored.fullName ||
+        firebaseUser?.displayName ||
+        "",
+      email:
+        accountProfile.email || firebaseUser?.email || latestStored.email || "",
+      phone: accountProfile.phone || latestStored.phone || "",
+      postalCode: accountProfile.postalCode || latestStored.postalCode || "",
+      postalAddress:
+        accountProfile.postalAddress || latestStored.postalAddress || "",
+      country: accountProfile.country || latestStored.country || "",
+      smartGuardEnabled: guard.enabled,
+      protectionMode: guard.protectionMode,
+    };
+  };
+
+  const applyProfilePatchFromAgent = (patch: {
+    fullName?: string;
+    phone?: string;
+    postalCode?: string;
+    postalAddress?: string;
+    country?: string;
+  }) => {
+    const latest = { ...loadAccountProfile(), ...accountProfile };
+    const updated: AccountProfile = {
+      ...latest,
+      ...(patch.fullName ? { fullName: patch.fullName } : {}),
+      ...(patch.phone !== undefined ? { phone: patch.phone } : {}),
+      ...(patch.postalCode !== undefined
+        ? { postalCode: patch.postalCode }
+        : {}),
+      ...(patch.postalAddress !== undefined
+        ? { postalAddress: patch.postalAddress }
+        : {}),
+      ...(patch.country !== undefined ? { country: patch.country } : {}),
+    };
+    handleSaveAccountProfile(updated);
+  };
+
   const buildContextSummary = () => {
+    const profile = buildUserProfileContext();
     const activeRules = agreementRules.filter((r) => r.enabled).length;
     const commandList = commands
       .slice(0, 12)
@@ -312,12 +399,40 @@ export default function App() {
           `- ${s.skillName}: ${s.understoodSummary} (الحقول: ${s.requiredFields.join(", ")})`
       )
       .join("\n");
+    const entriesList = skillEntries
+      .slice(0, 20)
+      .map((entry) => {
+        const skillName =
+          skills.find((s) => s.id === entry.skillId)?.skillName ?? "سجل";
+        const pairs = Object.entries(entry.values)
+          .filter(([, v]) => String(v).trim().length > 0)
+          .map(([k, v]) => `${k}: ${v}`)
+          .join(" | ");
+        return `- [${skillName}] (${entry.createdAt}) ${pairs}`;
+      })
+      .join("\n");
+
+    const personalLines = [
+      profile.fullName ? `الاسم الكامل: ${profile.fullName}` : "",
+      profile.email ? `البريد الإلكتروني: ${profile.email}` : "",
+      profile.phone ? `رقم الهاتف: ${profile.phone}` : "",
+      profile.postalCode ? `الرمز البريدي: ${profile.postalCode}` : "",
+      profile.postalAddress ? `العنوان البريدي: ${profile.postalAddress}` : "",
+      profile.country ? `البلد: ${profile.country}` : "",
+    ]
+      .filter(Boolean)
+      .join(" | ");
 
     return [
+      `تاريخ اليوم: ${formatDate(lang)} ${formatTime()}`,
+      personalLines
+        ? `البيانات الشخصية للمستخدم: ${personalLines}`
+        : "البيانات الشخصية للمستخدم: غير مكتملة بعد",
       `قواعد الاتفاق المفعّلة: ${activeRules} من أصل ${agreementRules.length}`,
       `الأوامر المحفوظة: ${commands.length}`,
       `المهارات المكتسبة: ${skills.length}`,
       skillList ? `تفاصيل المهارات:\n${skillList}` : "",
+      entriesList ? `السجلات المحفوظة في المهارات:\n${entriesList}` : "",
       commandList ? `الأوامر الجاهزة:\n${commandList}` : "",
     ]
       .filter(Boolean)
@@ -347,13 +462,41 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
+  const addSkillEntryFromAgent = (
+    skillName: string,
+    values: Record<string, string>
+  ) => {
+    const normalized = skillName.trim().toLowerCase();
+    const match =
+      skills.find((s) => s.skillName.trim().toLowerCase() === normalized) ||
+      skills.find((s) =>
+        s.skillName.trim().toLowerCase().includes(normalized)
+      );
+    if (!match) return;
+    addSkillEntry(match.id, values);
+  };
+
+  const toggleRuleFromAgent = (title: string, enabled: boolean) => {
+    const normalized = title.trim().toLowerCase();
+    setAgreementRules((prev) =>
+      prev.map((r) =>
+        r.title.trim().toLowerCase() === normalized ||
+        r.title.trim().toLowerCase().includes(normalized)
+          ? { ...r, enabled }
+          : r
+      )
+    );
+  };
+
   const handleOpenAction = (action: ExecutedAction) => {
-    if (action.type === "addAgreementRule") {
+    if (action.type === "addAgreementRule" || action.type === "toggleAgreementRule") {
       setActiveTab("rules");
     } else if (action.type === "saveCommand") {
       setActiveTab("commands");
-    } else if (action.type === "learnAndBuildSkill") {
+    } else if (action.type === "learnAndBuildSkill" || action.type === "addSkillEntry") {
       setActiveTab("skills");
+    } else if (action.type === "updateUserProfile") {
+      setAccountModalOpen(true);
     }
   };
 
@@ -389,10 +532,13 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
           learned = true;
           addSkill(skill);
         },
+        onUpdateProfile: applyProfilePatchFromAgent,
       },
       lang,
       skills,
-      agreementRules
+      agreementRules,
+      false,
+      buildUserProfileContext()
     );
 
     return learned;
@@ -413,31 +559,83 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
     setMessages(updatedMessages);
     setLoading(true);
 
-    const result = await askAmigoAgent(
-      updatedMessages,
-      buildContextSummary(),
-      {
-        onAddRule: addAgreementRule,
-        onSaveCommand: addCommand,
-        onLearnSkill: addSkill,
-      },
-      lang,
-      skills,
-      agreementRules
-    );
+    try {
+      const result = await askAmigoAgent(
+        updatedMessages,
+        buildContextSummary(),
+        {
+          onAddRule: addAgreementRule,
+          onSaveCommand: addCommand,
+          onLearnSkill: addSkill,
+          onUpdateProfile: applyProfilePatchFromAgent,
+          onAddSkillEntry: addSkillEntryFromAgent,
+          onToggleRule: toggleRuleFromAgent,
+          onSetLang: (nextLang) => setLang(nextLang),
+        },
+        lang,
+        skills,
+        agreementRules,
+        useWebSearch,
+        buildUserProfileContext()
+      );
 
-    const aiMsg: ChatMessage = {
-      id: `a-${Date.now()}`,
-      sender: "ai",
-      text: result.reply,
-      timestamp: formatTime(),
-      actions: result.actions,
-      sources: result.sources,
-      isError: result.isError,
-    };
+      if (result.provider && result.model) {
+        setActiveBrain({
+          provider: result.provider,
+          model: result.model,
+          modelLabel: result.modelLabel || result.provider,
+          accountLabel: result.accountLabel || result.provider,
+          maskedKey: result.maskedKey ?? null,
+        });
+      }
 
-    setMessages((prev) => [...prev, aiMsg]);
-    setLoading(false);
+      if (result.missingKeys) {
+        const missingSet = new Set(result.missingKeys);
+        setKeysStatus((prev) =>
+          prev
+            ? {
+                ...prev,
+                missingKeys: result.missingKeys!,
+                items: prev.items.map((item) => ({
+                  ...item,
+                  configured: !missingSet.has(item.key),
+                })),
+              }
+            : prev
+        );
+      }
+
+      const aiMsg: ChatMessage = {
+        id: `a-${Date.now()}`,
+        sender: "ai",
+        text: result.reply,
+        timestamp: formatTime(),
+        actions: result.actions,
+        sources: result.sources,
+        modelProvider: result.modelProvider,
+        modelUsed: result.modelUsed,
+        modelLabel: result.modelLabel,
+        accountLabel: result.accountLabel,
+        maskedKey: result.maskedKey,
+        isError: result.isError,
+      };
+
+      setMessages((prev) => [...prev, aiMsg]);
+    } catch {
+      const fallbackMsg: ChatMessage = {
+        id: `a-${Date.now()}`,
+        sender: "ai",
+        text:
+          lang === "fr"
+            ? "Une erreur inattendue est survenue. Veuillez réessayer."
+            : "حدث خطأ غير متوقع أثناء إرسال الرسالة. يرجى المحاولة مرة أخرى.",
+        timestamp: formatTime(),
+        isError: true,
+      };
+      setMessages((prev) => [...prev, fallbackMsg]);
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleRunCommand = (prompt: string) => {
@@ -480,6 +678,7 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
           appName="AMIGO1"
           userName={accountProfile.fullName}
           userPhone={accountProfile.phone}
+          postalCode={accountProfile.postalCode}
           postalAddress={accountProfile.postalAddress}
         >
       <div
@@ -512,6 +711,8 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
               lang={lang}
               appName="AMIGO1"
               align="start"
+              profile={accountProfile}
+              onSaveProfile={handleSaveAccountProfile}
             />
           </div>
 
@@ -588,12 +789,17 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
         </aside>
 
         {/* Mobile Blue Top Bar */}
-        <header className="lg:hidden sticky top-0 z-30 h-14 px-3 bg-blue-700 text-white shadow-sm flex items-center justify-between gap-2 shrink-0">
-          <span className="text-base font-bold tracking-tight text-white whitespace-nowrap shrink-0">
+        <header className="lg:hidden sticky top-0 z-30 h-14 px-2 sm:px-3 bg-blue-700 text-white shadow-sm flex items-center justify-between gap-1.5 shrink-0">
+          <span className="text-sm sm:text-base font-bold tracking-tight text-white whitespace-nowrap shrink-0">
             {copy.brand}
           </span>
-          <div className="flex items-center gap-1 shrink-0">
-            <SmartGuardHeaderControl lang={lang} appName="AMIGO1" />
+          <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+            <SmartGuardHeaderControl
+              lang={lang}
+              appName="AMIGO1"
+              profile={accountProfile}
+              onSaveProfile={handleSaveAccountProfile}
+            />
             <button
               type="button"
               onClick={() => setAccountModalOpen(true)}
@@ -602,24 +808,27 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
                 accountProfile.fullName ||
                 (lang === "fr" ? "Profil personnel" : "الصفحة الشخصية")
               }
-              className="inline-flex items-center justify-center p-2 text-blue-50 hover:text-white hover:bg-white/15 rounded-lg transition-colors min-h-[40px] min-w-[40px]"
+              className="inline-flex items-center justify-center p-1.5 text-blue-50 hover:text-white hover:bg-white/15 rounded-lg transition-colors min-h-[34px] min-w-[34px]"
             >
               <User className="w-4 h-4" />
             </button>
             <button
               type="button"
               onClick={handleToggleLang}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-blue-50 hover:text-white hover:bg-white/15 rounded-lg transition-colors min-h-[40px] whitespace-nowrap shrink-0"
+              aria-label={copy.langSwitch}
+              title={copy.langSwitch}
+              className="inline-flex items-center gap-1 px-1.5 sm:px-2.5 py-1 text-[11px] sm:text-xs font-medium text-blue-50 hover:text-white hover:bg-white/15 rounded-lg transition-colors min-h-[34px] whitespace-nowrap shrink-0"
             >
-              <Globe className="w-3.5 h-3.5" />
-              <span>{copy.langSwitch}</span>
+              <Globe className="w-3.5 h-3.5 shrink-0" />
+              <span className="sm:hidden">{lang === "fr" ? "ع" : "FR"}</span>
+              <span className="hidden sm:inline">{copy.langSwitch}</span>
             </button>
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
               aria-label={copy.settingsTitle}
               title={copy.settingsTitle}
-              className="inline-flex items-center justify-center p-2 text-blue-50 hover:text-white hover:bg-white/15 rounded-lg transition-colors min-h-[40px] min-w-[40px]"
+              className="inline-flex items-center justify-center p-1.5 text-blue-50 hover:text-white hover:bg-white/15 rounded-lg transition-colors min-h-[34px] min-w-[34px]"
             >
               <Settings className="w-4 h-4" />
             </button>
@@ -634,6 +843,16 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
               input={input}
               loading={loading}
               copy={copy}
+              useWebSearch={useWebSearch}
+              activeBrain={activeBrain ?? keysStatus?.activeDefault ?? null}
+              configuredKeysCount={
+                keysStatus
+                  ? keysStatus.items.length - keysStatus.missingKeys.length
+                  : undefined
+              }
+              totalKeysCount={keysStatus ? keysStatus.items.length : undefined}
+              onOpenSettings={() => setSettingsOpen(true)}
+              onToggleWebSearch={() => setUseWebSearch((prev) => !prev)}
               onInputChange={setInput}
               onSend={handleSend}
               onClearChat={handleClearChat}
@@ -709,6 +928,10 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
           lang={lang}
           copy={copy}
           userEmail={firebaseUser?.email ?? accountProfile.email}
+          activeBrain={activeBrain}
+          keysStatus={keysStatus}
+          keysStatusLoading={keysStatusLoading}
+          onRefreshKeysStatus={() => void refreshKeysStatus()}
           onSignOut={handleSignOut}
           onClose={() => setSettingsOpen(false)}
           onToggleLang={handleToggleLang}

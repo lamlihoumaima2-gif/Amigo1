@@ -54,7 +54,61 @@ export type ExecutedAction =
         rules: string[];
         requiredFields: string[];
       };
+    }
+  | {
+      type: "githubAction";
+      label: string;
+      payload: {
+        operation: "list_files" | "read_file" | "write_file" | "delete_file" | "blocked";
+        path?: string;
+        commitUrl?: string | null;
+      };
+    }
+  | {
+      type: "updateUserProfile";
+      label: string;
+      payload: {
+        fullName?: string;
+        phone?: string;
+        postalCode?: string;
+        postalAddress?: string;
+        country?: string;
+      };
+    }
+  | {
+      type: "addSkillEntry";
+      label: string;
+      payload: {
+        skillName: string;
+        values: Record<string, string>;
+      };
+    }
+  | {
+      type: "toggleAgreementRule";
+      label: string;
+      payload: {
+        title: string;
+        enabled: boolean;
+      };
+    }
+  | {
+      type: "setAppLanguage";
+      label: string;
+      payload: {
+        lang: AppLang;
+      };
     };
+
+export interface AgentUserProfileContext {
+  fullName?: string;
+  email?: string;
+  phone?: string;
+  postalCode?: string;
+  postalAddress?: string;
+  country?: string;
+  smartGuardEnabled?: boolean;
+  protectionMode?: string;
+}
 
 export interface GroundingSource {
   url: string;
@@ -68,7 +122,47 @@ export interface ChatMessage {
   timestamp: string;
   actions?: ExecutedAction[];
   sources?: GroundingSource[];
+  modelProvider?: string;
+  modelUsed?: string;
+  modelLabel?: string;
+  accountLabel?: string;
+  maskedKey?: string | null;
   isError?: boolean;
+}
+
+export interface EnvVarStatusItem {
+  key: string;
+  category: "ai" | "github" | "vercel";
+  configured: boolean;
+  maskedValue: string | null;
+  isSecret: boolean;
+}
+
+export interface ProviderKeyInfo {
+  provider: string;
+  accountLabel: string;
+  configured: boolean;
+  maskedKey: string | null;
+  defaultModel: string;
+  defaultModelLabel: string;
+}
+
+export interface ActiveBrainState {
+  provider: string;
+  model: string;
+  modelLabel: string;
+  accountLabel: string;
+  maskedKey: string | null;
+}
+
+export interface SystemKeysStatus {
+  items: EnvVarStatusItem[];
+  missingKeys: string[];
+  configuredKeys: string[];
+  providers: ProviderKeyInfo[];
+  githubReady: boolean;
+  vercelReady: boolean;
+  activeDefault: ActiveBrainState | null;
 }
 
 export interface AppCopy {

@@ -16,7 +16,274 @@ const ai = new GoogleGenAI({
   httpOptions: { headers: { "User-Agent": "aistudio-build" } },
 });
 
-const MODEL_NAME = "gemini-helium";
+const CHAT_MODEL = "gemini-flash-lite-latest";
+const CODING_MODEL = "gemini-helium";
+
+type ProviderName = "Gemini" | "Groq" | "OpenRouter";
+
+type RouterCandidate = {
+  provider: ProviderName;
+  model: string;
+};
+
+const GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions";
+const OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions";
+
+function needsWebSearch(text: string): boolean {
+  return /(ابحث|بحث|أخبار|اخبار|اليوم|الطقس|سعر|أسعار|اسعار|حاليا|حالياً|جديد|نتيجة|مباراة|ترند|من هو|متى|أين|اين|cherche|recherche|actualit|météo|meteo|prix|aujourd'hui|news|weather|latest|current|price|2026)/i.test(
+    text
+  );
+}
+
+function needsCodingModel(text: string): boolean {
+  return /(code|fix|update|github|api|refactor|debug|script|bug|function|typescript|javascript|react|vercel|compétence|competence|règle|regle|commande|كود|تعديل|برمجة|برمج|إصلاح|اصلاح|تحديث|تطوير|مهارة|مهارات|قاعدة|قواعد|أمر|امر|ملف|دالة|خطأ)/i.test(
+    text
+  );
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    promise
+      .then((value) => {
+        clearTimeout(timer);
+        resolve(value);
+      })
+      .catch((err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+  });
+}
+
+function isRateLimitError(err: unknown): boolean {
+  const raw = err instanceof Error ? err.message : String(err);
+  return raw.includes("429") || raw.includes("RESOURCE_EXHAUSTED") || raw.toLowerCase().includes("quota") || raw.toLowerCase().includes("rate limit");
+}
+
+function buildFallbackChain(isCoding: boolean): RouterCandidate[] {
+  const hasGemini = Boolean(process.env.GEMINI_API_KEY?.trim());
+  const hasGroq = Boolean(process.env.GROQ_API_KEY?.trim());
+  const hasOpenRouter = Boolean(process.env.OPENROUTER_API_KEY?.trim());
+
+  const chain: RouterCandidate[] = [];
+
+  if (isCoding) {
+    if (hasOpenRouter) {
+      chain.push({ provider: "OpenRouter", model: "qwen/qwen3-coder:free" });
+      chain.push({ provider: "OpenRouter", model: "deepseek/deepseek-r1:free" });
+    }
+    if (hasGroq) {
+      chain.push({ provider: "Groq", model: "llama-3.3-70b-versatile" });
+    }
+    if (hasGemini) {
+      chain.push({ provider: "Gemini", model: "gemini-flash-lite-latest" });
+      chain.push({ provider: "Gemini", model: "gemini-flash-latest" });
+    }
+    if (hasOpenRouter) {
+      chain.push({ provider: "OpenRouter", model: "meta-llama/llama-3.3-70b-instruct:free" });
+    }
+  } else {
+    if (hasGemini) {
+      chain.push({ provider: "Gemini", model: "gemini-flash-lite-latest" });
+      chain.push({ provider: "Gemini", model: "gemini-flash-latest" });
+    }
+    if (hasGroq) {
+      chain.push({ provider: "Groq", model: "llama-3.3-70b-versatile" });
+    }
+    if (hasOpenRouter) {
+      chain.push({ provider: "OpenRouter", model: "meta-llama/llama-3.3-70b-instruct:free" });
+    }
+  }
+
+  return chain;
+}
+
+const TRACKED_ENV_VARS: Array<{
+  key: string;
+  category: "ai" | "github" | "vercel";
+  isSecret: boolean;
+}> = [
+  { key: "GEMINI_API_KEY", category: "ai", isSecret: true },
+  { key: "GROQ_API_KEY", category: "ai", isSecret: true },
+  { key: "OPENROUTER_API_KEY", category: "ai", isSecret: true },
+  { key: "GITHUB_TOKEN", category: "github", isSecret: true },
+  { key: "GITHUB_REPO", category: "github", isSecret: false },
+  { key: "GITHUB_BRANCH", category: "github", isSecret: false },
+  { key: "VERCEL_TOKEN", category: "vercel", isSecret: true },
+  { key: "VERCEL_PROJECT_ID", category: "vercel", isSecret: true },
+];
+
+function maskSecretSuffix(raw: string | undefined): string | null {
+  const trimmed = raw?.trim() || "";
+  if (!trimmed) return null;
+  if (trimmed.length < 8) return "••••";
+  return `...${trimmed.slice(-4)}`;
+}
+
+function getProviderAccountLabel(provider: ProviderName): string {
+  if (provider === "Gemini") return "Google AI Studio";
+  if (provider === "Groq") return "Groq Cloud";
+  return "OpenRouter";
+}
+
+function getProviderMaskedKey(provider: ProviderName): string | null {
+  if (provider === "Gemini") return maskSecretSuffix(process.env.GEMINI_API_KEY);
+  if (provider === "Groq") return maskSecretSuffix(process.env.GROQ_API_KEY);
+  return maskSecretSuffix(process.env.OPENROUTER_API_KEY);
+}
+
+function formatModelLabel(model: string): string {
+  switch (model) {
+    case "gemini-flash-lite-latest":
+      return "Gemini Flash-Lite";
+    case "gemini-flash-latest":
+      return "Gemini Flash";
+    case "gemini-helium":
+      return "Gemini Helium";
+    case "llama-3.3-70b-versatile":
+      return "Groq Llama-3.3-70B";
+    case "qwen/qwen3-coder:free":
+      return "OpenRouter Qwen3-Coder";
+    case "deepseek/deepseek-r1:free":
+      return "OpenRouter DeepSeek-R1";
+    case "meta-llama/llama-3.3-70b-instruct:free":
+      return "OpenRouter Llama-3.3-70B";
+    default:
+      return model;
+  }
+}
+
+function getSystemKeysStatus() {
+  const items = TRACKED_ENV_VARS.map(({ key, category, isSecret }) => {
+    const raw = process.env[key]?.trim() || "";
+    const configured = raw.length > 0;
+    const maskedValue = !configured
+      ? null
+      : isSecret
+        ? maskSecretSuffix(raw)
+        : raw.slice(0, 80);
+    return {
+      key,
+      category,
+      configured,
+      maskedValue,
+      isSecret,
+    };
+  });
+
+  const missingKeys = items.filter((i) => !i.configured).map((i) => i.key);
+  const configuredKeys = items.filter((i) => i.configured).map((i) => i.key);
+
+  const providers: Array<{
+    provider: ProviderName;
+    accountLabel: string;
+    configured: boolean;
+    maskedKey: string | null;
+    defaultModel: string;
+    defaultModelLabel: string;
+  }> = [
+    {
+      provider: "Gemini",
+      accountLabel: getProviderAccountLabel("Gemini"),
+      configured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      maskedKey: getProviderMaskedKey("Gemini"),
+      defaultModel: "gemini-flash-lite-latest",
+      defaultModelLabel: formatModelLabel("gemini-flash-lite-latest"),
+    },
+    {
+      provider: "Groq",
+      accountLabel: getProviderAccountLabel("Groq"),
+      configured: Boolean(process.env.GROQ_API_KEY?.trim()),
+      maskedKey: getProviderMaskedKey("Groq"),
+      defaultModel: "llama-3.3-70b-versatile",
+      defaultModelLabel: formatModelLabel("llama-3.3-70b-versatile"),
+    },
+    {
+      provider: "OpenRouter",
+      accountLabel: getProviderAccountLabel("OpenRouter"),
+      configured: Boolean(process.env.OPENROUTER_API_KEY?.trim()),
+      maskedKey: getProviderMaskedKey("OpenRouter"),
+      defaultModel: "qwen/qwen3-coder:free",
+      defaultModelLabel: formatModelLabel("qwen/qwen3-coder:free"),
+    },
+  ];
+
+  const defaultChain = buildFallbackChain(false);
+  const first = defaultChain[0] ?? null;
+  const activeDefault = first
+    ? {
+        provider: first.provider,
+        model: first.model,
+        modelLabel: formatModelLabel(first.model),
+        accountLabel: getProviderAccountLabel(first.provider),
+        maskedKey: getProviderMaskedKey(first.provider),
+      }
+    : null;
+
+  return {
+    items,
+    missingKeys,
+    configuredKeys,
+    providers,
+    githubReady: Boolean(
+      process.env.GITHUB_TOKEN?.trim() && process.env.GITHUB_REPO?.trim()
+    ),
+    vercelReady: Boolean(
+      process.env.VERCEL_TOKEN?.trim() && process.env.VERCEL_PROJECT_ID?.trim()
+    ),
+    activeDefault,
+  };
+}
+
+async function callOpenAICompatibleChat(
+  endpoint: string,
+  apiKey: string,
+  model: string,
+  systemInstruction: string,
+  messages: ChatInputMessage[],
+  extraHeaders?: Record<string, string>
+): Promise<string> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 20000);
+  try {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+        ...(extraHeaders ?? {}),
+      },
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: "system", content: systemInstruction },
+          ...messages.map((m) => ({
+            role: m.sender === "ai" ? "assistant" : "user",
+            content: m.text,
+          })),
+        ],
+      }),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      const errBody = await response.text().catch(() => "");
+      throw new Error(`HTTP ${response.status}: ${errBody.slice(0, 240)}`);
+    }
+
+    const data = (await response.json()) as {
+      choices?: Array<{ message?: { content?: unknown } }>;
+    };
+    const content = data?.choices?.[0]?.message?.content;
+    if (typeof content !== "string" || !content.trim()) {
+      throw new Error("Empty completion returned");
+    }
+    return content.trim();
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 
 type Lang = "ar" | "fr";
 
@@ -45,7 +312,613 @@ type ExecutedAction =
         rules: string[];
         requiredFields: string[];
       };
+    }
+  | {
+      type: "githubAction";
+      label: string;
+      payload: {
+        operation: "list_files" | "read_file" | "write_file" | "delete_file" | "blocked";
+        path?: string;
+        commitUrl?: string | null;
+      };
+    }
+  | {
+      type: "updateUserProfile";
+      label: string;
+      payload: {
+        fullName?: string;
+        phone?: string;
+        postalCode?: string;
+        postalAddress?: string;
+        country?: string;
+      };
+    }
+  | {
+      type: "addSkillEntry";
+      label: string;
+      payload: {
+        skillName: string;
+        values: Record<string, string>;
+      };
+    }
+  | {
+      type: "toggleAgreementRule";
+      label: string;
+      payload: {
+        title: string;
+        enabled: boolean;
+      };
+    }
+  | {
+      type: "setAppLanguage";
+      label: string;
+      payload: {
+        lang: Lang;
+      };
     };
+
+type UserProfileContext = {
+  fullName: string;
+  email: string;
+  phone: string;
+  postalCode: string;
+  postalAddress: string;
+  country: string;
+  smartGuardEnabled: boolean;
+  protectionMode: string;
+};
+
+const PROTECTED_CORE_PATHS = new Set([
+  "api/index.ts",
+  "server.ts",
+  "package.json",
+  "package-lock.json",
+  "vercel.json",
+  "firestore.rules",
+  "firebase-applet-config.json",
+  "src/firebase.ts",
+  "src/components/AuthOnboardingGate.tsx",
+  "src/components/SmartGuardGate.tsx",
+  "src/components/ActiveBrainStatusCard.tsx",
+  "src/App.tsx",
+  "index.html",
+]);
+
+function isSafeRepoPath(rawPath: string): boolean {
+  if (!rawPath || rawPath.length > 200) return false;
+  if (rawPath.startsWith("/") || rawPath.includes("\\") || rawPath.includes("//")) return false;
+  const segments = rawPath.split("/");
+  if (segments.some((s) => s === "" || s === "." || s === ".." || s === ".git")) return false;
+  return /^[a-zA-Z0-9._\-][a-zA-Z0-9._\-/]*$/.test(rawPath);
+}
+
+function isSecretEnvPath(filePath: string): boolean {
+  return /(^|\/)\.env(\.|$)/i.test(filePath) || filePath === "firebase-applet-config.json";
+}
+
+function isProtectedCorePath(filePath: string): boolean {
+  if (PROTECTED_CORE_PATHS.has(filePath)) return true;
+  if (isSecretEnvPath(filePath)) return true;
+  if (filePath.startsWith("api/")) return true;
+  if (filePath.startsWith("src/firebase")) return true;
+  if (filePath.startsWith("src/components/AuthOnboardingGate")) return true;
+  if (filePath.startsWith("src/components/SmartGuardGate")) return true;
+  return false;
+}
+
+function isBlockedWritePath(filePath: string): boolean {
+  return (
+    isSecretEnvPath(filePath) ||
+    filePath === "firestore.rules" ||
+    filePath === "package-lock.json"
+  );
+}
+
+function hasExplicitDeleteApproval(latestUserText: string): boolean {
+  const text = latestUserText.trim().toLowerCase();
+  if (!text) return false;
+  if (
+    /(لا تحذف|لا احذف|لا أوافق|لا اوافق|غير موافق|ألغ|إلغاء|الغاء|توقف|ne supprime|n'efface|refuse|annule|\bnon\b|\bno\b|don't delete|do not delete|cancel|stop)/i.test(
+      text
+    )
+  ) {
+    return false;
+  }
+  return /(نعم|احذف|أحذف|موافق|أوافق|اوافق|تأكيد الحذف|تاكيد الحذف|استبدل|أوافق على الاستبدال|اوافق على الاستبدال|oui|supprime|supprimer|confirme|d'accord|\byes\b|delete|confirm|approved|go ahead)/i.test(
+    text
+  );
+}
+
+function encodeRepoPath(filePath: string): string {
+  return filePath.split("/").map(encodeURIComponent).join("/");
+}
+
+function parseRepoSpec(raw: string | undefined): { owner: string; repo: string } | null {
+  if (!raw) return null;
+  const match = raw.trim().match(/^([a-zA-Z0-9_.\-]+)\/([a-zA-Z0-9_.\-]+)$/);
+  if (!match) return null;
+  return { owner: match[1], repo: match[2] };
+}
+
+async function resolveBranchName(
+  token: string,
+  owner: string,
+  repo: string,
+  requestedBranch: string
+): Promise<string> {
+  const ghHeaders = {
+    Authorization: `Bearer ${token}`,
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+    "User-Agent": "AMIGO1-AutonomousAgent",
+  };
+  try {
+    const repoRes = await fetch(`https://api.github.com/repos/${owner}/${repo}`, {
+      headers: ghHeaders,
+    });
+    if (!repoRes.ok) return requestedBranch;
+    const repoData = (await repoRes.json()) as { default_branch?: string };
+    const defaultBranch =
+      typeof repoData.default_branch === "string" && repoData.default_branch
+        ? repoData.default_branch
+        : requestedBranch;
+    if (requestedBranch.toLowerCase() === defaultBranch.toLowerCase()) {
+      return defaultBranch;
+    }
+    const refRes = await fetch(
+      `https://api.github.com/repos/${owner}/${repo}/branches/${encodeURIComponent(requestedBranch)}`,
+      { headers: ghHeaders }
+    );
+    return refRes.ok ? requestedBranch : defaultBranch;
+  } catch {
+    return requestedBranch;
+  }
+}
+
+async function executeAgentTool(
+  name: string,
+  args: Record<string, unknown>,
+  ctx: {
+    lang: Lang;
+    latestUserText: string;
+    executedActions: ExecutedAction[];
+  }
+): Promise<Record<string, unknown>> {
+  const { lang, latestUserText, executedActions } = ctx;
+
+  if (name === "addAgreementRule") {
+    const title = sanitizeString(args.title, 120);
+    const rule = sanitizeString(args.rule, 600);
+    if (title && rule) {
+      executedActions.push({
+        type: "addAgreementRule",
+        label: lang === "fr" ? `Règle ajoutée : ${title}` : `تمت إضافة قاعدة: ${title}`,
+        payload: { title, rule },
+      });
+      return { status: "saved", title, rule };
+    }
+    return { status: "error", message: "Missing title or rule" };
+  }
+
+  if (name === "saveCommand") {
+    const cmdName = sanitizeString(args.name, 100);
+    const prompt = sanitizeString(args.prompt, 2000);
+    const description = sanitizeString(args.description, 300);
+    if (cmdName && prompt) {
+      executedActions.push({
+        type: "saveCommand",
+        label: lang === "fr" ? `Commande enregistrée : ${cmdName}` : `تم حفظ الأمر: ${cmdName}`,
+        payload: { name: cmdName, prompt, description },
+      });
+      return { status: "saved", name: cmdName };
+    }
+    return { status: "error", message: "Missing command name or prompt" };
+  }
+
+  if (name === "learnAndBuildSkill") {
+    const skillName = sanitizeString(args.skillName, 120);
+    const understoodSummary = sanitizeString(args.understoodSummary, 600);
+    const rules = sanitizeStringArray(args.rules, 12, 300);
+    const requiredFields = sanitizeStringArray(args.requiredFields, 10, 80);
+    if (skillName && understoodSummary && requiredFields.length > 0) {
+      executedActions.push({
+        type: "learnAndBuildSkill",
+        label: lang === "fr" ? `Compétence créée : ${skillName}` : `تم بناء المهارة: ${skillName}`,
+        payload: { skillName, understoodSummary, rules, requiredFields },
+      });
+      return { status: "built", skillName, requiredFields };
+    }
+    return { status: "error", message: "Missing skill details or fields" };
+  }
+
+  if (name === "updateUserProfile") {
+    const patch: {
+      fullName?: string;
+      phone?: string;
+      postalCode?: string;
+      postalAddress?: string;
+      country?: string;
+    } = {};
+    const fullName = sanitizeString(args.fullName, 120);
+    const phone = sanitizeString(args.phone, 40);
+    const postalCode = sanitizeString(args.postalCode, 24);
+    const postalAddress = sanitizeString(args.postalAddress, 300);
+    const country = sanitizeString(args.country, 80);
+    if (fullName) patch.fullName = fullName;
+    if (phone) patch.phone = phone;
+    if (postalCode) patch.postalCode = postalCode;
+    if (postalAddress) patch.postalAddress = postalAddress;
+    if (country) patch.country = country;
+
+    if (Object.keys(patch).length === 0) {
+      return { status: "error", message: "No profile fields provided to update" };
+    }
+    executedActions.push({
+      type: "updateUserProfile",
+      label:
+        lang === "fr"
+          ? "Profil personnel mis à jour"
+          : "تم تحديث الملف الشخصي",
+      payload: patch,
+    });
+    return { status: "updated", updatedFields: Object.keys(patch), patch };
+  }
+
+  if (name === "addSkillEntry") {
+    const skillName = sanitizeString(args.skillName, 120);
+    const rawValues =
+      args.values && typeof args.values === "object" && !Array.isArray(args.values)
+        ? (args.values as Record<string, unknown>)
+        : {};
+    const values: Record<string, string> = {};
+    for (const [k, v] of Object.entries(rawValues).slice(0, 12)) {
+      const cleanKey = sanitizeString(k, 80);
+      const cleanVal =
+        typeof v === "number" || typeof v === "boolean"
+          ? String(v)
+          : sanitizeString(v, 300);
+      if (cleanKey && cleanVal) values[cleanKey] = cleanVal;
+    }
+    if (!skillName || Object.keys(values).length === 0) {
+      return { status: "error", message: "Missing skillName or entry values" };
+    }
+    executedActions.push({
+      type: "addSkillEntry",
+      label:
+        lang === "fr"
+          ? `Entrée ajoutée à « ${skillName} »`
+          : `تمت إضافة سجل في «${skillName}»`,
+      payload: { skillName, values },
+    });
+    return { status: "added", skillName, values };
+  }
+
+  if (name === "toggleAgreementRule") {
+    const title = sanitizeString(args.title, 120);
+    const enabled = Boolean(args.enabled);
+    if (!title) {
+      return { status: "error", message: "Missing rule title" };
+    }
+    executedActions.push({
+      type: "toggleAgreementRule",
+      label:
+        lang === "fr"
+          ? `Règle « ${title} » : ${enabled ? "activée" : "mise en pause"}`
+          : `القاعدة «${title}»: ${enabled ? "مفعّلة" : "متوقفة"}`,
+      payload: { title, enabled },
+    });
+    return { status: "updated", title, enabled };
+  }
+
+  if (name === "setAppLanguage") {
+    const targetLang: Lang = args.lang === "fr" ? "fr" : "ar";
+    executedActions.push({
+      type: "setAppLanguage",
+      label:
+        targetLang === "fr"
+          ? "Langue changée en Français"
+          : "تم تغيير الواجهة إلى العربية",
+      payload: { lang: targetLang },
+    });
+    return { status: "updated", lang: targetLang };
+  }
+
+  // GitHub Autonomous Repository Tools
+  if (
+    name === "list_files" ||
+    name === "read_file" ||
+    name === "write_file" ||
+    name === "delete_file"
+  ) {
+    const token = process.env.GITHUB_TOKEN?.trim() || "";
+    const repoInfo = parseRepoSpec(process.env.GITHUB_REPO);
+    const requestedBranch = sanitizeString(process.env.GITHUB_BRANCH, 80) || "main";
+
+    if (!token || !repoInfo) {
+      return {
+        status: "error",
+        message:
+          lang === "fr"
+            ? "GITHUB_TOKEN ou GITHUB_REPO n'est pas configuré sur le serveur."
+            : "لم يتم إعداد GITHUB_TOKEN أو GITHUB_REPO على الخادم بعد.",
+      };
+    }
+
+    const branch = await resolveBranchName(token, repoInfo.owner, repoInfo.repo, requestedBranch);
+    const ghHeaders = {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "Content-Type": "application/json",
+      "User-Agent": "AMIGO1-AutonomousAgent",
+    };
+
+    if (name === "list_files") {
+      const treeRes = await withTimeout(
+        fetch(
+          `https://api.github.com/repos/${repoInfo.owner}/${repoInfo.repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
+          { headers: ghHeaders }
+        ),
+        12000,
+        "GitHub(list_files)"
+      );
+      if (!treeRes.ok) {
+        return { status: "error", httpStatus: treeRes.status, message: "Failed to list repository files" };
+      }
+      const treeData = (await treeRes.json()) as {
+        tree?: Array<{ path?: string; type?: string }>;
+      };
+      const files = (treeData.tree ?? [])
+        .filter((item) => item.type === "blob" && typeof item.path === "string")
+        .map((item) => item.path as string)
+        .filter((p) => !p.startsWith("node_modules/") && !p.startsWith(".git/") && !isSecretEnvPath(p))
+        .slice(0, 200);
+      executedActions.push({
+        type: "githubAction",
+        label:
+          lang === "fr"
+            ? `GitHub : ${files.length} fichiers listés (${repoInfo.owner}/${repoInfo.repo})`
+            : `GitHub: تم استعراض ${files.length} ملفاً في المستودع`,
+        payload: { operation: "list_files" },
+      });
+      return { status: "ok", repo: `${repoInfo.owner}/${repoInfo.repo}`, branch, files };
+    }
+
+    const filePath = sanitizeString(args.path, 200);
+    if (!isSafeRepoPath(filePath)) {
+      return { status: "error", message: "Invalid repository file path." };
+    }
+
+    const encodedPath = encodeRepoPath(filePath);
+    const contentsUrl = `https://api.github.com/repos/${repoInfo.owner}/${repoInfo.repo}/contents/${encodedPath}`;
+
+    if (name === "read_file") {
+      if (isSecretEnvPath(filePath)) {
+        return { status: "blocked", message: "Reading environment/secret config files is forbidden." };
+      }
+      const getRes = await withTimeout(
+        fetch(`${contentsUrl}?ref=${encodeURIComponent(branch)}`, { headers: ghHeaders }),
+        12000,
+        "GitHub(read_file)"
+      );
+      if (!getRes.ok) {
+        return { status: "error", httpStatus: getRes.status, path: filePath, message: "File not found or unreadable" };
+      }
+      const fileData = (await getRes.json()) as {
+        content?: string;
+        encoding?: string;
+        size?: number;
+      };
+      const decoded =
+        fileData.encoding === "base64" && typeof fileData.content === "string"
+          ? Buffer.from(fileData.content.replace(/\n/g, ""), "base64").toString("utf8")
+          : "";
+      const truncated = decoded.length > 24000;
+      executedActions.push({
+        type: "githubAction",
+        label: lang === "fr" ? `GitHub : lu ${filePath}` : `GitHub: تمت قراءة ${filePath}`,
+        payload: { operation: "read_file", path: filePath },
+      });
+      return {
+        status: "ok",
+        path: filePath,
+        branch,
+        size: fileData.size ?? decoded.length,
+        truncated,
+        content: decoded.slice(0, 24000),
+      };
+    }
+
+    if (name === "write_file") {
+      if (isBlockedWritePath(filePath)) {
+        executedActions.push({
+          type: "githubAction",
+          label:
+            lang === "fr"
+              ? `Modification bloquée (fichier protégé) : ${filePath}`
+              : `تم حظر تعديل ملف محمي: ${filePath}`,
+          payload: { operation: "blocked", path: filePath },
+        });
+        return { status: "blocked_protected_file", path: filePath, message: "Writing to secret/rules/lock files is forbidden." };
+      }
+
+      const content = typeof args.content === "string" ? args.content : "";
+      const commitMessage =
+        sanitizeString(args.commitMessage, 160) || `chore(amigo): update ${filePath}`;
+      if (!content.trim() || content.length > 64000) {
+        return { status: "error", message: "Content must be non-empty and under 64KB." };
+      }
+
+      let existingSha: string | undefined;
+      let existingContentLen = 0;
+      const getRes = await fetch(`${contentsUrl}?ref=${encodeURIComponent(branch)}`, {
+        headers: ghHeaders,
+      });
+      if (getRes.ok) {
+        const existingData = (await getRes.json()) as { sha?: string; content?: string; encoding?: string };
+        if (typeof existingData.sha === "string") {
+          existingSha = existingData.sha;
+        }
+        if (existingData.encoding === "base64" && typeof existingData.content === "string") {
+          existingContentLen = Buffer.from(existingData.content.replace(/\n/g, ""), "base64").toString("utf8").length;
+        }
+      }
+
+      // Guard against accidental major code wipe without explicit user approval
+      if (
+        existingSha &&
+        existingContentLen > 400 &&
+        content.length < existingContentLen * 0.4 &&
+        !hasExplicitDeleteApproval(latestUserText)
+      ) {
+        executedActions.push({
+          type: "githubAction",
+          label:
+            lang === "fr"
+              ? `Approbation requise avant remplacement majeur : ${filePath}`
+              : `مطلوب موافقة قبل استبدال جزء كبير من: ${filePath}`,
+          payload: { operation: "blocked", path: filePath },
+        });
+        return {
+          status: "approval_required_major_overwrite",
+          path: filePath,
+          existingChars: existingContentLen,
+          newChars: content.length,
+          requiredQuestion: "هل أوافق على الحذف؟",
+          instruction:
+            "STOP. Do not overwrite this file yet. Explain to the user: (1) what the file currently does, (2) why most of its code would be replaced, and (3) ask explicitly: هل أوافق على الحذف؟",
+        };
+      }
+
+      const contentBase64 = Buffer.from(content, "utf8").toString("base64");
+      const putRes = await withTimeout(
+        fetch(contentsUrl, {
+          method: "PUT",
+          headers: ghHeaders,
+          body: JSON.stringify({
+            message: commitMessage,
+            content: contentBase64,
+            branch,
+            ...(existingSha ? { sha: existingSha } : {}),
+          }),
+        }),
+        15000,
+        "GitHub(write_file)"
+      );
+      const putData = (await putRes.json().catch(() => ({}))) as {
+        message?: string;
+        commit?: { sha?: string; html_url?: string };
+      };
+      if (!putRes.ok) {
+        return { status: "error", httpStatus: putRes.status, message: putData.message || "GitHub write failed" };
+      }
+      const commitUrl =
+        typeof putData.commit?.html_url === "string" && isSafeHttpUrl(putData.commit.html_url)
+          ? putData.commit.html_url
+          : null;
+      executedActions.push({
+        type: "githubAction",
+        label: lang === "fr" ? `GitHub : enregistré ${filePath}` : `GitHub: تم تحديث ${filePath}`,
+        payload: { operation: "write_file", path: filePath, commitUrl },
+      });
+      return {
+        status: "written",
+        path: filePath,
+        branch,
+        commitSha: typeof putData.commit?.sha === "string" ? putData.commit.sha : null,
+        commitUrl,
+      };
+    }
+
+    if (name === "delete_file") {
+      if (isProtectedCorePath(filePath)) {
+        executedActions.push({
+          type: "githubAction",
+          label:
+            lang === "fr"
+              ? `Suppression interdite (fichier critique) : ${filePath}`
+              : `حذف محظور (ملف أساسي محمي): ${filePath}`,
+          payload: { operation: "blocked", path: filePath },
+        });
+        return {
+          status: "blocked_protected_core",
+          path: filePath,
+          message:
+            "This is a protected core file (API, GitHub tools, auth, or config). Deletion is permanently forbidden.",
+        };
+      }
+
+      if (args.userConfirmed !== true || !hasExplicitDeleteApproval(latestUserText)) {
+        executedActions.push({
+          type: "githubAction",
+          label:
+            lang === "fr"
+              ? `Confirmation requise pour supprimer : ${filePath}`
+              : `بانتظار موافقتك قبل حذف: ${filePath}`,
+          payload: { operation: "blocked", path: filePath },
+        });
+        return {
+          status: "approval_required",
+          path: filePath,
+          requiredQuestion: "هل أوافق على الحذف؟",
+          instruction:
+            "STOP IMMEDIATELY. Do NOT retry delete_file. Clearly explain in the user's language: (1) what this file/feature currently does, (2) why it needs to be deleted, and (3) ask explicitly: هل أوافق على الحذف؟",
+        };
+      }
+
+      const getRes = await fetch(`${contentsUrl}?ref=${encodeURIComponent(branch)}`, {
+        headers: ghHeaders,
+      });
+      if (!getRes.ok) {
+        return { status: "error", httpStatus: getRes.status, path: filePath, message: "File not found for deletion" };
+      }
+      const existingData = (await getRes.json()) as { sha?: string };
+      if (!existingData.sha) {
+        return { status: "error", path: filePath, message: "Missing file SHA for deletion" };
+      }
+      const commitMessage =
+        sanitizeString(args.commitMessage, 160) || `chore(amigo): delete ${filePath}`;
+      const delRes = await withTimeout(
+        fetch(contentsUrl, {
+          method: "DELETE",
+          headers: ghHeaders,
+          body: JSON.stringify({
+            message: commitMessage,
+            sha: existingData.sha,
+            branch,
+          }),
+        }),
+        15000,
+        "GitHub(delete_file)"
+      );
+      const delData = (await delRes.json().catch(() => ({}))) as {
+        message?: string;
+        commit?: { sha?: string; html_url?: string };
+      };
+      if (!delRes.ok) {
+        return { status: "error", httpStatus: delRes.status, message: delData.message || "GitHub delete failed" };
+      }
+      const commitUrl =
+        typeof delData.commit?.html_url === "string" && isSafeHttpUrl(delData.commit.html_url)
+          ? delData.commit.html_url
+          : null;
+      executedActions.push({
+        type: "githubAction",
+        label: lang === "fr" ? `GitHub : supprimé ${filePath}` : `GitHub: تم حذف ${filePath}`,
+        payload: { operation: "delete_file", path: filePath, commitUrl },
+      });
+      return {
+        status: "deleted",
+        path: filePath,
+        branch,
+        commitSha: typeof delData.commit?.sha === "string" ? delData.commit.sha : null,
+        commitUrl,
+      };
+    }
+  }
+
+  return { status: "ignored" };
+}
 
 type GroundingSource = {
   url: string;
@@ -90,8 +963,7 @@ function isSafeHttpUrl(rawUrl: string): boolean {
   }
 }
 
-const agentTools = [
-  { type: "google_search" as const },
+const baseFunctionTools = [
   {
     type: "function" as const,
     name: "addAgreementRule",
@@ -166,13 +1038,157 @@ const agentTools = [
       required: ["skillName", "understoodSummary", "rules", "requiredFields"],
     },
   },
+  {
+    type: "function" as const,
+    name: "updateUserProfile",
+    description:
+      "Update non-secret personal profile fields (fullName, phone, postalCode, postalAddress, country) when the user explicitly asks to update or save their personal details in chat.",
+    parameters: {
+      type: "object",
+      properties: {
+        fullName: { type: "string", description: "User full name." },
+        phone: { type: "string", description: "User phone number." },
+        postalCode: { type: "string", description: "Postal / ZIP code." },
+        postalAddress: { type: "string", description: "Street / postal address." },
+        country: { type: "string", description: "Country name." },
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    name: "addSkillEntry",
+    description:
+      "Add a new saved record/entry inside one of the user's existing learned skills when requested in chat.",
+    parameters: {
+      type: "object",
+      properties: {
+        skillName: { type: "string", description: "Exact or matching name of the learned skill." },
+        values: {
+          type: "object",
+          description: "Key-value pairs matching the skill's fields.",
+        },
+      },
+      required: ["skillName", "values"],
+    },
+  },
+  {
+    type: "function" as const,
+    name: "toggleAgreementRule",
+    description:
+      "Enable or pause an existing agreement rule by its title.",
+    parameters: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Title of the rule to enable or pause." },
+        enabled: { type: "boolean", description: "true to enable, false to pause." },
+      },
+      required: ["title", "enabled"],
+    },
+  },
+  {
+    type: "function" as const,
+    name: "setAppLanguage",
+    description:
+      "Switch the AMIGO1 interface language between Arabic (ar) and French (fr) when requested by the user.",
+    parameters: {
+      type: "object",
+      properties: {
+        lang: { type: "string", enum: ["ar", "fr"] },
+      },
+      required: ["lang"],
+    },
+  },
+  {
+    type: "function" as const,
+    name: "list_files",
+    description:
+      "List all file paths in the connected GitHub repository.",
+    parameters: {
+      type: "object",
+      properties: {},
+    },
+  },
+  {
+    type: "function" as const,
+    name: "read_file",
+    description:
+      "Read the full UTF-8 content of a file in the connected GitHub repository. Always read a file before editing or proposing to delete it.",
+    parameters: {
+      type: "object",
+      properties: {
+        path: {
+          type: "string",
+          description: "Repository-relative file path (e.g., src/components/ChatView.tsx).",
+        },
+      },
+      required: ["path"],
+    },
+  },
+  {
+    type: "function" as const,
+    name: "write_file",
+    description:
+      "Create or update a file in the connected GitHub repository (which triggers a Vercel redeploy). Always read existing files first, and never strip existing features without user approval.",
+    parameters: {
+      type: "object",
+      properties: {
+        path: {
+          type: "string",
+          description: "Repository-relative file path.",
+        },
+        content: {
+          type: "string",
+          description: "Complete updated file content.",
+        },
+        commitMessage: {
+          type: "string",
+          description: "Clear short commit message describing the change.",
+        },
+      },
+      required: ["path", "content", "commitMessage"],
+    },
+  },
+  {
+    type: "function" as const,
+    name: "delete_file",
+    description:
+      "Delete a file in the connected GitHub repository. STRICTLY FORBIDDEN unless the user explicitly confirmed deletion in their latest message (e.g., نعم / احذف / موافق / oui / yes). Never delete core API, GitHub tool, or auth files.",
+    parameters: {
+      type: "object",
+      properties: {
+        path: {
+          type: "string",
+          description: "Repository-relative file path to delete.",
+        },
+        commitMessage: {
+          type: "string",
+          description: "Short commit message explaining the deletion.",
+        },
+        userConfirmed: {
+          type: "boolean",
+          description: "True ONLY if the user explicitly approved deleting this specific file in their latest message.",
+        },
+      },
+      required: ["path", "userConfirmed"],
+    },
+  },
 ];
+
+const openAITools = baseFunctionTools.map((t) => ({
+  type: "function" as const,
+  function: {
+    name: t.name,
+    description: t.description,
+    parameters: t.parameters,
+  },
+}));
 
 function buildSystemInstruction(
   lang: Lang,
   contextSummary: string,
   activeRules: RuleInput[],
-  skills: SkillInput[]
+  skills: SkillInput[],
+  userProfile?: UserProfileContext
 ): string {
   const languageDirective =
     lang === "fr"
@@ -200,15 +1216,39 @@ function buildSystemInstruction(
         ? "Aucune compétence enregistrée pour le moment."
         : "لا توجد مهارات مسجلة حالياً.";
 
+  const notSet = lang === "fr" ? "(non renseigné)" : "(غير محدد بعد)";
+  const profileBlock = userProfile
+    ? [
+        `- Full Name / الاسم الكامل: ${userProfile.fullName || notSet}`,
+        `- Email / البريد الإلكتروني: ${userProfile.email || notSet}`,
+        `- Phone / رقم الهاتف: ${userProfile.phone || notSet}`,
+        `- Postal Code / الرمز البريدي: ${userProfile.postalCode || notSet}`,
+        `- Postal Address / العنوان البريدي: ${userProfile.postalAddress || notSet}`,
+        `- Country / البلد: ${userProfile.country || notSet}`,
+        `- Phone Guard / حارس الهاتف: ${userProfile.smartGuardEnabled ? `active (${userProfile.protectionMode || "on"})` : "inactive"}`,
+      ].join("\n")
+    : notSet;
+
   return [
-    "You are AMIGO1, a helpful, concise, trustworthy personal smart assistant.",
+    "You are AMIGO1, the user's personal autonomous smart assistant.",
     languageDirective,
-    "Follow every active agreement rule below strictly.",
-    "Use the available tools when the user asks you to remember a rule (addAgreementRule), save a reusable command (saveCommand), or build/save a confirmed new skill (learnAndBuildSkill).",
-    "Do not invent fake data or claim you executed an action unless you actually called the corresponding tool.",
-    "Keep responses structured, practical, and easy to read (avoid unnecessary markdown clutter).",
+    "USER AUTHORITY FIRST: Always execute what the user directly tells you to do and obey their active Agreement Rules above everything else (only respecting safety blocks against deleting core app files without confirmation).",
+    "PERSONAL DATA ACCESS: You HAVE direct read access to the authenticated user's Personal Profile, Context Summary, Saved Skill Entries, Active Agreement Rules, and Saved Commands shown below.",
+    "When the user asks about their personal information (name, email, phone, postal code, postal address, country, saved skill records) or asks you to use them (e.g., filling forms, drafting letters, answering personal questions), answer directly and accurately using the exact values below. Never say you cannot read or access their personal information.",
+    "TAKE ACTION DIRECTLY: Whenever the user asks you to update their personal info (updateUserProfile), log a skill entry (addSkillEntry), remember or toggle a rule (addAgreementRule / toggleAgreementRule), save a command (saveCommand), build a new skill (learnAndBuildSkill), switch app language (setAppLanguage), or inspect/edit the app on GitHub (list_files / read_file / write_file / delete_file), execute the matching tool immediately instead of merely talking.",
+    "CRITICAL SAFETY & HUMAN-IN-THE-LOOP RULE (MANDATORY BEFORE DELETION OR MAJOR REPLACEMENT):",
+    "1) Always use list_files / read_file before modifying or proposing to delete any file.",
+    "2) Before calling delete_file, removing any existing feature, or overwriting a major block of existing code, STOP and consult the user first in their language (Arabic or French).",
+    "3) Clearly explain: (a) what the file or feature currently does in the app, (b) why it needs to be deleted or replaced, and (c) ask explicitly: \"هل أوافق على الحذف؟\" (or in French: \"Confirmez-vous la suppression ?\").",
+    "4) Only call delete_file after the user explicitly replies with clear approval (e.g., نعم / احذف / موافق / oui / supprime / yes).",
+    "5) NEVER attempt to delete core API files (api/*, server.ts), GitHub tool code, or authentication/security files (src/firebase.ts, AuthOnboardingGate.tsx, SmartGuardGate.tsx, firestore.rules, .env*).",
+    "Do not invent fake data or claim you executed an action unless you actually called the corresponding tool and got a successful result.",
+    "Keep responses structured, practical, and easy to read.",
     "",
-    "--- Context Summary ---",
+    "--- User Personal Profile (Verified Owner Context) ---",
+    profileBlock,
+    "",
+    "--- Context Summary & Saved Entries ---",
     contextSummary || "(empty)",
     "",
     "--- Active Agreement Rules ---",
@@ -288,204 +1328,372 @@ async function createServer() {
     res.json({ ok: true });
   });
 
-  // Main AMIGO1 Agent endpoint
+  // Live Active Brain & Keys status (masked last-4 suffixes only, never exposes secrets)
+  app.get("/api/system/status", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.json(getSystemKeysStatus());
+  });
+
+  // Main AMIGO1 Agent endpoint — Intelligent Multi-Model Router with Automatic Fallback
   app.post("/api/amigo/chat", async (req, res) => {
     const lang: Lang = req.body?.lang === "fr" ? "fr" : "ar";
 
-    if (!process.env.GEMINI_API_KEY) {
-      res.status(503).json({
-        error:
-          lang === "fr"
-            ? "GEMINI_API_KEY n'est pas configurée dans Settings > Secrets."
-            : "مفتاح GEMINI_API_KEY غير مُعدّ في Settings > Secrets.",
+    const rawMessages = Array.isArray(req.body?.messages) ? req.body.messages : [];
+    const messages: ChatInputMessage[] = rawMessages
+      .slice(-20)
+      .map((m: unknown) => {
+        const item = (m ?? {}) as Record<string, unknown>;
+        return {
+          sender: item.sender === "ai" ? "ai" : "user",
+          text: sanitizeString(item.text, 4000),
+        };
+      })
+      .filter((m: ChatInputMessage) => m.text.length > 0);
+
+    if (messages.length === 0) {
+      res.status(400).json({
+        error: lang === "fr" ? "Message vide." : "الرسالة فارغة.",
       });
       return;
     }
 
-    try {
-      const rawMessages = Array.isArray(req.body?.messages) ? req.body.messages : [];
-      const messages: ChatInputMessage[] = rawMessages
-        .slice(-20)
-        .map((m: unknown) => {
-          const item = (m ?? {}) as Record<string, unknown>;
-          return {
-            sender: item.sender === "ai" ? "ai" : "user",
-            text: sanitizeString(item.text, 4000),
-          };
-        })
-        .filter((m: ChatInputMessage) => m.text.length > 0);
+    const latestUserText =
+      [...messages].reverse().find((m) => m.sender === "user")?.text ?? "";
+    const explicitWebSearch = req.body?.useWebSearch === true;
+    const useWebSearch = explicitWebSearch || needsWebSearch(latestUserText);
+    const isCodingTask = needsCodingModel(latestUserText);
+    const chain = buildFallbackChain(isCodingTask);
 
-      if (messages.length === 0) {
-        res.status(400).json({
-          error: lang === "fr" ? "Message vide." : "الرسالة فارغة.",
-        });
-        return;
-      }
-
-      const contextSummary = sanitizeString(req.body?.contextSummary, 3000);
-      const rawRules = Array.isArray(req.body?.agreementRules) ? req.body.agreementRules : [];
-      const activeRules: RuleInput[] = rawRules
-        .slice(0, 30)
-        .map((r: unknown) => {
-          const obj = (r ?? {}) as Record<string, unknown>;
-          return {
-            title: sanitizeString(obj.title, 120),
-            rule: sanitizeString(obj.rule, 500),
-            enabled: Boolean(obj.enabled),
-          };
-        })
-        .filter((r: RuleInput) => r.enabled && r.title && r.rule);
-
-      const rawSkills = Array.isArray(req.body?.skills) ? req.body.skills : [];
-      const skills: SkillInput[] = rawSkills
-        .slice(0, 20)
-        .map((s: unknown) => {
-          const obj = (s ?? {}) as Record<string, unknown>;
-          return {
-            skillName: sanitizeString(obj.skillName, 120),
-            understoodSummary: sanitizeString(obj.understoodSummary, 500),
-            rules: sanitizeStringArray(obj.rules, 12, 240),
-            requiredFields: sanitizeStringArray(obj.requiredFields, 12, 80),
-          };
-        })
-        .filter((s: SkillInput) => s.skillName);
-
-      const systemInstruction = buildSystemInstruction(
-        lang,
-        contextSummary,
-        activeRules,
-        skills
-      );
-
-      // Build stateless turn input preserving conversation context
-      const conversationSteps = messages.map((m) =>
-        m.sender === "user"
-          ? {
-              type: "user_input" as const,
-              content: [{ type: "text" as const, text: m.text }],
-            }
-          : {
-              type: "model_output" as const,
-              content: [{ type: "text" as const, text: m.text }],
-            }
-      );
-
-      const interaction1 = await ai.interactions.create({
-        model: MODEL_NAME,
-        input: conversationSteps,
-        system_instruction: systemInstruction,
-        tools: agentTools,
-        store: false,
+    if (chain.length === 0) {
+      const status = getSystemKeysStatus();
+      res.status(503).json({
+        error:
+          lang === "fr"
+            ? "Aucune clé API IA n'est configurée (GEMINI_API_KEY, GROQ_API_KEY ou OPENROUTER_API_KEY)."
+            : "لا يوجد أي مفتاح API مُعدّ حالياً (GEMINI_API_KEY أو GROQ_API_KEY أو OPENROUTER_API_KEY).",
+        missingKeys: status.missingKeys,
       });
-
-      const executedActions: ExecutedAction[] = [];
-      const allSteps = (interaction1.steps ?? []) as Array<Record<string, unknown>>;
-      const functionCalls = allSteps.filter((step) => step.type === "function_call");
-
-      let finalInteraction = interaction1;
-      const collectedSources = extractGroundingSources({ steps: allSteps });
-
-      if (functionCalls.length > 0) {
-        const resultSteps = functionCalls.map((call) => {
-          const name = typeof call.name === "string" ? call.name : "";
-          const callId = typeof call.id === "string" ? call.id : "";
-          const args = (call.arguments ?? {}) as Record<string, unknown>;
-          let output: Record<string, unknown> = { status: "ignored" };
-
-          if (name === "addAgreementRule") {
-            const title = sanitizeString(args.title, 120);
-            const rule = sanitizeString(args.rule, 600);
-            if (title && rule) {
-              executedActions.push({
-                type: "addAgreementRule",
-                label: lang === "fr" ? `Règle ajoutée : ${title}` : `تمت إضافة قاعدة: ${title}`,
-                payload: { title, rule },
-              });
-              output = { status: "saved", title, rule };
-            } else {
-              output = { status: "error", message: "Missing title or rule" };
-            }
-          } else if (name === "saveCommand") {
-            const cmdName = sanitizeString(args.name, 100);
-            const prompt = sanitizeString(args.prompt, 2000);
-            const description = sanitizeString(args.description, 300);
-            if (cmdName && prompt) {
-              executedActions.push({
-                type: "saveCommand",
-                label: lang === "fr" ? `Commande enregistrée : ${cmdName}` : `تم حفظ الأمر: ${cmdName}`,
-                payload: { name: cmdName, prompt, description },
-              });
-              output = { status: "saved", name: cmdName };
-            } else {
-              output = { status: "error", message: "Missing command name or prompt" };
-            }
-          } else if (name === "learnAndBuildSkill") {
-            const skillName = sanitizeString(args.skillName, 120);
-            const understoodSummary = sanitizeString(args.understoodSummary, 600);
-            const rules = sanitizeStringArray(args.rules, 12, 300);
-            const requiredFields = sanitizeStringArray(args.requiredFields, 10, 80);
-            if (skillName && understoodSummary && requiredFields.length > 0) {
-              executedActions.push({
-                type: "learnAndBuildSkill",
-                label: lang === "fr" ? `Compétence créée : ${skillName}` : `تم بناء المهارة: ${skillName}`,
-                payload: { skillName, understoodSummary, rules, requiredFields },
-              });
-              output = { status: "built", skillName, requiredFields };
-            } else {
-              output = { status: "error", message: "Missing skill details or fields" };
-            }
-          }
-
-          return {
-            type: "function_result" as const,
-            call_id: callId,
-            name,
-            result: JSON.stringify(output),
-          };
-        });
-
-        finalInteraction = await ai.interactions.create({
-          model: MODEL_NAME,
-          input: [
-            ...conversationSteps,
-            ...(interaction1.steps ?? []),
-            ...resultSteps,
-          ] as Parameters<typeof ai.interactions.create>[0]["input"],
-          system_instruction: systemInstruction,
-          tools: agentTools,
-          store: false,
-        });
-
-        const secondSources = extractGroundingSources({
-          steps: (finalInteraction.steps ?? []) as Array<Record<string, unknown>>,
-        });
-        for (const s of secondSources) {
-          if (!collectedSources.some((existing) => existing.url === s.url)) {
-            collectedSources.push(s);
-          }
-        }
-      }
-
-      const reply =
-        finalInteraction.output_text?.trim() ||
-        (executedActions.length > 0
-          ? lang === "fr"
-            ? "C'est fait ! Les modifications ont été enregistrées."
-            : "تم التنفيذ وحفظ التغييرات بنجاح."
-          : lang === "fr"
-            ? "Je suis prêt à vous aider. Pouvez-vous préciser votre demande ?"
-            : "أنا جاهز لمساعدتك. هل يمكنك توضيح طلبك أكثر؟");
-
-      res.json({
-        reply,
-        actions: executedActions,
-        sources: collectedSources.slice(0, 6),
-      });
-    } catch (err) {
-      const mapped = extractErrorMessage(err, lang);
-      console.error("AMIGO1 chat error:", err instanceof Error ? err.message : err);
-      res.status(mapped.status).json({ error: mapped.message });
+      return;
     }
+
+    const contextSummary = sanitizeString(req.body?.contextSummary, 6000);
+    const rawProfile = (req.body?.userProfile ?? {}) as Record<string, unknown>;
+    const userProfile: UserProfileContext = {
+      fullName: sanitizeString(rawProfile.fullName, 120),
+      email: sanitizeString(rawProfile.email, 254),
+      phone: sanitizeString(rawProfile.phone, 40),
+      postalCode: sanitizeString(rawProfile.postalCode, 24),
+      postalAddress: sanitizeString(rawProfile.postalAddress, 300),
+      country: sanitizeString(rawProfile.country, 80),
+      smartGuardEnabled: Boolean(rawProfile.smartGuardEnabled),
+      protectionMode: sanitizeString(rawProfile.protectionMode, 30),
+    };
+    const rawRules = Array.isArray(req.body?.agreementRules) ? req.body.agreementRules : [];
+    const activeRules: RuleInput[] = rawRules
+      .slice(0, 30)
+      .map((r: unknown) => {
+        const obj = (r ?? {}) as Record<string, unknown>;
+        return {
+          title: sanitizeString(obj.title, 120),
+          rule: sanitizeString(obj.rule, 500),
+          enabled: Boolean(obj.enabled),
+        };
+      })
+      .filter((r: RuleInput) => r.enabled && r.title && r.rule);
+
+    const rawSkills = Array.isArray(req.body?.skills) ? req.body.skills : [];
+    const skills: SkillInput[] = rawSkills
+      .slice(0, 20)
+      .map((s: unknown) => {
+        const obj = (s ?? {}) as Record<string, unknown>;
+        return {
+          skillName: sanitizeString(obj.skillName, 120),
+          understoodSummary: sanitizeString(obj.understoodSummary, 500),
+          rules: sanitizeStringArray(obj.rules, 12, 240),
+          requiredFields: sanitizeStringArray(obj.requiredFields, 12, 80),
+        };
+      })
+      .filter((s: SkillInput) => s.skillName);
+
+    const systemInstruction = buildSystemInstruction(
+      lang,
+      contextSummary,
+      activeRules,
+      skills,
+      userProfile
+    );
+
+    const conversationSteps = messages.map((m) =>
+      m.sender === "user"
+        ? {
+            type: "user_input" as const,
+            content: [{ type: "text" as const, text: m.text }],
+          }
+        : {
+            type: "model_output" as const,
+            content: [{ type: "text" as const, text: m.text }],
+          }
+    );
+
+    const selectedTools = useWebSearch
+      ? [{ type: "google_search" as const }, ...baseFunctionTools]
+      : baseFunctionTools;
+
+    let lastError: unknown = null;
+    let sawRateLimit = false;
+
+    const MAX_TOOL_ROUNDS = 4;
+
+    for (const candidate of chain) {
+      try {
+        if (candidate.provider === "Gemini") {
+          const executedActions: ExecutedAction[] = [];
+          const collectedSources: GroundingSource[] = [];
+          let runningInput: Array<Record<string, unknown>> = [...conversationSteps];
+          let finalText = "";
+
+          for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+            const interaction = await withTimeout(
+              ai.interactions.create({
+                model: candidate.model,
+                input: runningInput as Parameters<typeof ai.interactions.create>[0]["input"],
+                system_instruction: systemInstruction,
+                tools: selectedTools,
+                store: false,
+              }),
+              20000,
+              `Gemini(${candidate.model}-r${round + 1})`
+            );
+
+            const steps = (interaction.steps ?? []) as Array<Record<string, unknown>>;
+            const roundSources = extractGroundingSources({ steps });
+            for (const s of roundSources) {
+              if (!collectedSources.some((existing) => existing.url === s.url)) {
+                collectedSources.push(s);
+              }
+            }
+
+            const functionCalls = steps.filter((step) => step.type === "function_call");
+            if (functionCalls.length === 0) {
+              finalText = interaction.output_text?.trim() || "";
+              break;
+            }
+
+            const resultSteps: Array<Record<string, unknown>> = [];
+            for (const call of functionCalls) {
+              const name = typeof call.name === "string" ? call.name : "";
+              const callId = typeof call.id === "string" ? call.id : "";
+              const args = (call.arguments ?? {}) as Record<string, unknown>;
+              const output = await executeAgentTool(name, args, {
+                lang,
+                latestUserText,
+                executedActions,
+              });
+              resultSteps.push({
+                type: "function_result",
+                call_id: callId,
+                name,
+                result: JSON.stringify(output),
+              });
+            }
+
+            runningInput = [...runningInput, ...steps, ...resultSteps];
+            if (round === MAX_TOOL_ROUNDS - 1) {
+              finalText = interaction.output_text?.trim() || "";
+            }
+          }
+
+          const reply =
+            finalText ||
+            (executedActions.length > 0
+              ? lang === "fr"
+                ? "Actions exécutées avec succès."
+                : "تم تنفيذ الإجراءات المطلوبة."
+              : "");
+
+          if (!reply) {
+            throw new Error(`Empty response from Gemini(${candidate.model})`);
+          }
+
+          const status = getSystemKeysStatus();
+          res.json({
+            reply,
+            actions: executedActions,
+            sources: collectedSources.slice(0, 6),
+            provider: "Gemini",
+            model: candidate.model,
+            modelLabel: formatModelLabel(candidate.model),
+            accountLabel: getProviderAccountLabel("Gemini"),
+            maskedKey: getProviderMaskedKey("Gemini"),
+            missingKeys: status.missingKeys,
+            modelProvider: "Gemini",
+            modelUsed: candidate.model,
+          });
+          return;
+        }
+
+        if (candidate.provider === "Groq" || candidate.provider === "OpenRouter") {
+          const isGroq = candidate.provider === "Groq";
+          const apiKey = isGroq
+            ? process.env.GROQ_API_KEY?.trim() || ""
+            : process.env.OPENROUTER_API_KEY?.trim() || "";
+          const endpoint = isGroq ? GROQ_ENDPOINT : OPENROUTER_ENDPOINT;
+          const extraHeaders: Record<string, string> = isGroq ? {} : { "X-Title": "AMIGO1" };
+          if (!isGroq && process.env.APP_URL && isSafeHttpUrl(process.env.APP_URL)) {
+            extraHeaders["HTTP-Referer"] = process.env.APP_URL;
+          }
+
+          const allowTools = isGroq || candidate.model === "qwen/qwen3-coder:free";
+          const executedActions: ExecutedAction[] = [];
+          const oaiMessages: Array<Record<string, unknown>> = [
+            { role: "system", content: systemInstruction },
+            ...messages.map((m) => ({
+              role: m.sender === "ai" ? "assistant" : "user",
+              content: m.text,
+            })),
+          ];
+
+          let reply = "";
+          let useToolsThisCall = allowTools;
+
+          for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 20000);
+            try {
+              const bodyPayload: Record<string, unknown> = {
+                model: candidate.model,
+                messages: oaiMessages,
+                ...(useToolsThisCall ? { tools: openAITools, tool_choice: "auto" } : {}),
+              };
+              const response = await fetch(endpoint, {
+                method: "POST",
+                headers: {
+                  Authorization: `Bearer ${apiKey}`,
+                  "Content-Type": "application/json",
+                  ...extraHeaders,
+                },
+                body: JSON.stringify(bodyPayload),
+                signal: controller.signal,
+              });
+
+              if (!response.ok) {
+                const errBody = await response.text().catch(() => "");
+                if (useToolsThisCall && response.status === 400 && round === 0) {
+                  useToolsThisCall = false;
+                  round = -1;
+                  continue;
+                }
+                throw new Error(`HTTP ${response.status}: ${errBody.slice(0, 240)}`);
+              }
+
+              const data = (await response.json()) as {
+                choices?: Array<{
+                  message?: {
+                    role?: string;
+                    content?: string | null;
+                    tool_calls?: Array<{
+                      id?: string;
+                      function?: { name?: string; arguments?: string };
+                    }>;
+                  };
+                }>;
+              };
+
+              const msg = data?.choices?.[0]?.message;
+              const toolCalls = Array.isArray(msg?.tool_calls) ? msg.tool_calls : [];
+
+              if (toolCalls.length === 0) {
+                reply = typeof msg?.content === "string" ? msg.content.trim() : "";
+                break;
+              }
+
+              oaiMessages.push({
+                role: "assistant",
+                content: msg?.content ?? null,
+                tool_calls: toolCalls,
+              });
+
+              for (const tc of toolCalls) {
+                const fnName = typeof tc.function?.name === "string" ? tc.function.name : "";
+                let parsedArgs: Record<string, unknown> = {};
+                if (typeof tc.function?.arguments === "string") {
+                  try {
+                    parsedArgs = JSON.parse(tc.function.arguments) as Record<string, unknown>;
+                  } catch {
+                    parsedArgs = {};
+                  }
+                }
+                const output = await executeAgentTool(fnName, parsedArgs, {
+                  lang,
+                  latestUserText,
+                  executedActions,
+                });
+                oaiMessages.push({
+                  role: "tool",
+                  tool_call_id: tc.id || `call-${Date.now()}`,
+                  content: JSON.stringify(output),
+                });
+              }
+            } finally {
+              clearTimeout(timeout);
+            }
+          }
+
+          if (!reply && executedActions.length > 0) {
+            reply =
+              lang === "fr"
+                ? "Actions exécutées avec succès."
+                : "تم تنفيذ الإجراءات المطلوبة.";
+          }
+          if (!reply) {
+            throw new Error(`Empty completion from ${candidate.provider}(${candidate.model})`);
+          }
+
+          const status = getSystemKeysStatus();
+          res.json({
+            reply,
+            actions: executedActions,
+            sources: [],
+            provider: candidate.provider,
+            model: candidate.model,
+            modelLabel: formatModelLabel(candidate.model),
+            accountLabel: getProviderAccountLabel(candidate.provider),
+            maskedKey: getProviderMaskedKey(candidate.provider),
+            missingKeys: status.missingKeys,
+            modelProvider: candidate.provider,
+            modelUsed: candidate.model,
+          });
+          return;
+        }
+      } catch (err) {
+        lastError = err;
+        if (isRateLimitError(err)) {
+          sawRateLimit = true;
+        }
+        console.warn(
+          `AMIGO1 router fallback from ${candidate.provider} (${candidate.model}):`,
+          err instanceof Error ? err.message : String(err)
+        );
+      }
+    }
+
+    const status = getSystemKeysStatus();
+    if (sawRateLimit) {
+      res.status(429).json({
+        error:
+          lang === "fr"
+            ? "Tous les fournisseurs IA disponibles ont atteint leur limite de quota (429). Ajoutez GROQ_API_KEY ou OPENROUTER_API_KEY ou réessayez dans un instant."
+            : "وصلت جميع نماذج الذكاء الاصطناعي المتاحة حالياً إلى حد الاستخدام (429). يمكنك إضافة GROQ_API_KEY أو OPENROUTER_API_KEY كبديل احتياطي، أو المحاولة بعد قليل.",
+        missingKeys: status.missingKeys,
+      });
+      return;
+    }
+
+    const mapped = extractErrorMessage(lastError, lang);
+    res.status(mapped.status).json({
+      error: mapped.message,
+      missingKeys: status.missingKeys,
+    });
   });
 
   // Skill Planner endpoint (understanding + clarifying questions before building)
@@ -517,7 +1725,7 @@ async function createServer() {
           : "حلل طلب المستخدم لبناء مهارة جديدة داخل المساعد AMIGO1. أجب باللغة العربية بملخص واضح لما فهمته ومع سؤالين إلى 3 أسئلة قصيرة لتحديد الحقول والقواعد بدقة.";
 
       const interaction = await ai.interactions.create({
-        model: MODEL_NAME,
+        model: CODING_MODEL,
         input: idea,
         system_instruction: instruction,
         store: false,
@@ -679,7 +1887,7 @@ async function createServer() {
           : "صمّم ملف TypeScript مستقلاً وآمناً لمهارة جديدة داخل المساعد AMIGO1. يجب أن يكون المسار بصيغة kebab-case داخل src/generated-skills/<slug>.ts فقط. يجب أن يصدّر الكود كائن `skillDefinition` (id, title, description, fields, rules) ودالة نقية `runSkill(input: Record<string, string>)` بدون استخدام eval أو shell أو process.env أو أسرار. أجب بصيغة JSON فقط.";
 
       const interaction = await ai.interactions.create({
-        model: MODEL_NAME,
+        model: CODING_MODEL,
         input: requestText,
         system_instruction: instruction,
         store: false,

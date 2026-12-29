@@ -1,22 +1,64 @@
 import type {
+  AgentUserProfileContext,
   AgreementRule,
   AppLang,
   ExecutedAction,
   GroundingSource,
   LearnedSkill,
+  SystemKeysStatus,
 } from "../types";
 
 export interface AgentCallbacks {
   onAddRule: (title: string, rule: string) => void;
   onSaveCommand: (name: string, prompt: string, description?: string) => void;
   onLearnSkill: (skill: Omit<LearnedSkill, "id" | "createdAt">) => void;
+  onUpdateProfile?: (patch: {
+    fullName?: string;
+    phone?: string;
+    postalCode?: string;
+    postalAddress?: string;
+    country?: string;
+  }) => void;
+  onAddSkillEntry?: (skillName: string, values: Record<string, string>) => void;
+  onToggleRule?: (title: string, enabled: boolean) => void;
+  onSetLang?: (lang: AppLang) => void;
 }
 
 export interface AgentResult {
   reply: string;
   actions: ExecutedAction[];
   sources: GroundingSource[];
+  provider?: string;
+  model?: string;
+  modelLabel?: string;
+  accountLabel?: string;
+  maskedKey?: string | null;
+  missingKeys?: string[];
+  modelProvider?: string;
+  modelUsed?: string;
   isError?: boolean;
+}
+
+export async function fetchSystemKeysStatus(): Promise<SystemKeysStatus | null> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch("/api/system/status", {
+      method: "GET",
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    if (!response.ok) return null;
+    const data = (await response.json()) as SystemKeysStatus;
+    if (!data || !Array.isArray(data.items) || !Array.isArray(data.missingKeys)) {
+      return null;
+    }
+    return data;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 export async function askAmigoAgent(
@@ -25,15 +67,22 @@ export async function askAmigoAgent(
   callbacks: AgentCallbacks,
   lang: AppLang,
   skills: LearnedSkill[],
-  agreementRules: AgreementRule[]
+  agreementRules: AgreementRule[],
+  useWebSearch = false,
+  userProfile?: AgentUserProfileContext
 ): Promise<AgentResult> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 45000);
   try {
     const response = await fetch("/api/amigo/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
       body: JSON.stringify({
         lang,
+        useWebSearch,
         contextSummary,
+        userProfile,
         messages: messages.map((m) => ({ sender: m.sender, text: m.text })),
         skills: skills.map((s) => ({
           skillName: s.skillName,
@@ -53,8 +102,20 @@ export async function askAmigoAgent(
       reply?: string;
       actions?: ExecutedAction[];
       sources?: GroundingSource[];
+      provider?: string;
+      model?: string;
+      modelLabel?: string;
+      accountLabel?: string;
+      maskedKey?: string | null;
+      missingKeys?: string[];
+      modelProvider?: string;
+      modelUsed?: string;
       error?: string;
     };
+
+    const missingKeys = Array.isArray(data.missingKeys)
+      ? data.missingKeys.filter((k): k is string => typeof k === "string")
+      : undefined;
 
     if (!response.ok) {
       const statusHint = response.status === 404 || response.status === 405
@@ -68,6 +129,7 @@ export async function askAmigoAgent(
         reply: data.error || statusHint,
         actions: [],
         sources: [],
+        missingKeys,
         isError: true,
       };
     }
@@ -89,8 +151,35 @@ export async function askAmigoAgent(
           rules: action.payload.rules,
           requiredFields: action.payload.requiredFields,
         });
+      } else if (action.type === "updateUserProfile") {
+        callbacks.onUpdateProfile?.(action.payload);
+      } else if (action.type === "addSkillEntry") {
+        callbacks.onAddSkillEntry?.(
+          action.payload.skillName,
+          action.payload.values
+        );
+      } else if (action.type === "toggleAgreementRule") {
+        callbacks.onToggleRule?.(
+          action.payload.title,
+          action.payload.enabled
+        );
+      } else if (action.type === "setAppLanguage") {
+        callbacks.onSetLang?.(action.payload.lang);
       }
     }
+
+    const provider =
+      typeof data.provider === "string"
+        ? data.provider
+        : typeof data.modelProvider === "string"
+          ? data.modelProvider
+          : undefined;
+    const model =
+      typeof data.model === "string"
+        ? data.model
+        : typeof data.modelUsed === "string"
+          ? data.modelUsed
+          : undefined;
 
     return {
       reply:
@@ -98,17 +187,35 @@ export async function askAmigoAgent(
         (lang === "fr" ? "Terminé." : "تم التنفيذ."),
       actions,
       sources: Array.isArray(data.sources) ? data.sources : [],
+      provider,
+      model,
+      modelLabel:
+        typeof data.modelLabel === "string" ? data.modelLabel : provider,
+      accountLabel:
+        typeof data.accountLabel === "string" ? data.accountLabel : undefined,
+      maskedKey:
+        typeof data.maskedKey === "string" ? data.maskedKey : null,
+      missingKeys,
+      modelProvider: provider,
+      modelUsed: model,
     };
-  } catch {
+  } catch (err) {
+    const isAbort =
+      err instanceof DOMException && err.name === "AbortError";
     return {
-      reply:
-        lang === "fr"
+      reply: isAbort
+        ? lang === "fr"
+          ? "La requête a expiré. Veuillez réessayer dans un instant."
+          : "انتهت مهلة الانتظار دون رد من الخادم. يرجى المحاولة مرة أخرى."
+        : lang === "fr"
           ? "Erreur réseau lors de l'envoi du message."
           : "حدث خطأ في الشبكة أثناء إرسال الرسالة.",
       actions: [],
       sources: [],
       isError: true,
     };
+  } finally {
+    clearTimeout(timeout);
   }
 }
 

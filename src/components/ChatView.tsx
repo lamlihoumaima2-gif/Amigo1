@@ -2,18 +2,31 @@ import { useEffect, useRef, type KeyboardEvent } from "react";
 import {
   ArrowUpRight,
   Bot,
+  Cpu,
   ExternalLink,
+  Globe,
   Loader2,
   RotateCcw,
   Send,
 } from "lucide-react";
-import type { AppCopy, ChatMessage, ExecutedAction } from "../types";
+import type {
+  ActiveBrainState,
+  AppCopy,
+  ChatMessage,
+  ExecutedAction,
+} from "../types";
 
 interface ChatViewProps {
   messages: ChatMessage[];
   input: string;
   loading: boolean;
   copy: AppCopy;
+  useWebSearch: boolean;
+  activeBrain: ActiveBrainState | null;
+  configuredKeysCount?: number;
+  totalKeysCount?: number;
+  onOpenSettings: () => void;
+  onToggleWebSearch: () => void;
   onInputChange: (val: string) => void;
   onSend: (overrideText?: string) => void;
   onClearChat: () => void;
@@ -34,6 +47,12 @@ export function ChatView({
   input,
   loading,
   copy,
+  useWebSearch,
+  activeBrain,
+  configuredKeysCount,
+  totalKeysCount,
+  onOpenSettings,
+  onToggleWebSearch,
   onInputChange,
   onSend,
   onClearChat,
@@ -62,21 +81,52 @@ export function ChatView({
   return (
     <div className="h-full flex flex-col bg-slate-100">
       {/* Header */}
-      <div className="px-4 sm:px-6 py-3.5 bg-white border-b border-slate-200 flex items-center justify-between gap-3 shrink-0">
+      <div className="px-4 sm:px-6 py-3.5 bg-white border-b border-slate-200 flex items-center justify-between gap-2 sm:gap-3 shrink-0">
         <div className="min-w-0">
           <h1 className="text-base sm:text-lg font-bold text-slate-900 truncate">
             {copy.chatTitle}
           </h1>
           <p className="text-xs text-slate-500 truncate">{copy.chatSubtitle}</p>
         </div>
-        <button
-          type="button"
-          onClick={onClearChat}
-          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors min-h-[40px] whitespace-nowrap shrink-0"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          <span>{copy.clearChat}</span>
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {(activeBrain || typeof totalKeysCount === "number") && (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              title={
+                activeBrain
+                  ? activeBrain.maskedKey
+                    ? `${activeBrain.accountLabel} (Key: ${activeBrain.maskedKey})`
+                    : activeBrain.accountLabel
+                  : copy.settingsTitle
+              }
+              className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors min-h-[40px] max-w-[200px]"
+            >
+              <Cpu className="w-3.5 h-3.5 shrink-0" />
+              {activeBrain && (
+                <span className="hidden sm:inline truncate">
+                  {activeBrain.modelLabel}
+                </span>
+              )}
+              {typeof configuredKeysCount === "number" &&
+                typeof totalKeysCount === "number" && (
+                  <span className="font-mono tabular-nums text-[11px] shrink-0">
+                    {configuredKeysCount}/{totalKeysCount}
+                  </span>
+                )}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClearChat}
+            aria-label={copy.clearChat}
+            title={copy.clearChat}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors min-h-[40px] whitespace-nowrap shrink-0"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">{copy.clearChat}</span>
+          </button>
+        </div>
       </div>
 
       {/* Message List */}
@@ -102,11 +152,21 @@ export function ChatView({
                   }`}
                 >
                   <div className="flex items-center justify-between gap-4 text-[11px] opacity-75">
-                    <span className="font-medium flex items-center gap-1.5">
+                    <span className="font-medium flex items-center gap-1.5 min-w-0">
                       {!isUser && <Bot className="w-3.5 h-3.5 shrink-0" />}
-                      <span>{isUser ? "—" : copy.brand}</span>
+                      <span className="truncate">
+                        {isUser ? "—" : copy.brand}
+                      </span>
+                      {!isUser && msg.modelProvider && (
+                        <span
+                          title={msg.modelUsed || msg.modelProvider}
+                          className="text-[10px] font-mono opacity-80 shrink-0"
+                        >
+                          · {msg.modelProvider}
+                        </span>
+                      )}
                     </span>
-                    <span className="font-mono tabular-nums">
+                    <span className="font-mono tabular-nums shrink-0">
                       {msg.timestamp}
                     </span>
                   </div>
@@ -117,20 +177,60 @@ export function ChatView({
 
                   {msg.actions && msg.actions.length > 0 && (
                     <div className="pt-2 border-t border-slate-100 space-y-1.5">
-                      {msg.actions.map((action, idx) => (
-                        <button
-                          key={`${msg.id}-act-${idx}`}
-                          type="button"
-                          onClick={() => onOpenAction(action)}
-                          className="w-full flex items-center justify-between gap-2 px-3 py-2 bg-blue-50 hover:bg-blue-100 text-blue-800 text-xs font-medium rounded-lg transition-colors text-start"
-                        >
-                          <span className="truncate">{action.label}</span>
-                          <span className="inline-flex items-center gap-1 shrink-0">
-                            <span>{copy.openAction}</span>
-                            <ArrowUpRight className="w-3.5 h-3.5" />
-                          </span>
-                        </button>
-                      ))}
+                      {msg.actions.map((action, idx) => {
+                        if (action.type === "githubAction") {
+                          const commitUrl =
+                            action.payload.commitUrl &&
+                            isSafeUrl(action.payload.commitUrl)
+                              ? action.payload.commitUrl
+                              : null;
+                          const isBlocked =
+                            action.payload.operation === "blocked";
+                          if (commitUrl) {
+                            return (
+                              <a
+                                key={`${msg.id}-act-${idx}`}
+                                href={commitUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="w-full flex items-center justify-between gap-2 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-medium rounded-lg transition-colors text-start"
+                              >
+                                <span className="truncate">{action.label}</span>
+                                <span className="inline-flex items-center gap-1 shrink-0">
+                                  <span>GitHub</span>
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                </span>
+                              </a>
+                            );
+                          }
+                          return (
+                            <div
+                              key={`${msg.id}-act-${idx}`}
+                              className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-xs font-medium rounded-lg text-start ${
+                                isBlocked
+                                  ? "bg-amber-50 text-amber-800 border border-amber-200"
+                                  : "bg-slate-100 text-slate-700"
+                              }`}
+                            >
+                              <span className="truncate">{action.label}</span>
+                            </div>
+                          );
+                        }
+                        return (
+                          <button
+                            key={`${msg.id}-act-${idx}`}
+                            type="button"
+                            onClick={() => onOpenAction(action)}
+                            className="w-full flex items-center justify-between gap-2 px-3 py-2 bg-blue-50 hover:bg-blue-100 text-blue-800 text-xs font-medium rounded-lg transition-colors text-start"
+                          >
+                            <span className="truncate">{action.label}</span>
+                            <span className="inline-flex items-center gap-1 shrink-0">
+                              <span>{copy.openAction}</span>
+                              <ArrowUpRight className="w-3.5 h-3.5" />
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
 
@@ -192,7 +292,25 @@ export function ChatView({
 
       {/* Composer */}
       <div className="px-4 sm:px-6 py-3 bg-white border-t border-slate-200 shrink-0">
-        <div className="max-w-3xl mx-auto flex items-end gap-2.5">
+        <div className="max-w-3xl mx-auto flex items-end gap-2">
+          <button
+            type="button"
+            onClick={onToggleWebSearch}
+            aria-pressed={useWebSearch}
+            aria-label={copy.sourcesLabel}
+            title={
+              useWebSearch
+                ? copy.sourcesLabel
+                : `${copy.sourcesLabel} (Auto)`
+            }
+            className={`inline-flex items-center justify-center rounded-xl border transition-colors min-h-[48px] min-w-[44px] shrink-0 ${
+              useWebSearch
+                ? "bg-blue-50 border-blue-400 text-blue-700"
+                : "bg-slate-50 border-slate-300 text-slate-500 hover:text-slate-800 hover:bg-slate-100"
+            }`}
+          >
+            <Globe className="w-4 h-4" />
+          </button>
           <textarea
             rows={1}
             value={input}
