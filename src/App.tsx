@@ -1390,6 +1390,8 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
             </span>
             <a
               href={emailHref}
+              target="_blank"
+              rel="noopener noreferrer"
               aria-label={emailTooltip}
               title={emailTooltip}
               className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-white bg-blue-800/80 hover:bg-blue-800 border border-blue-400/30 rounded-lg shadow-sm transition-colors min-h-[30px] whitespace-nowrap shrink-0"
