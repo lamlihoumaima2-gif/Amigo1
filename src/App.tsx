@@ -650,42 +650,49 @@ export default function App() {
 
   const activeEmail = (accountProfile.email || firebaseUser?.email || "").trim();
   const emailHref = (() => {
-    const emailLink = connectedLinks.find(
-      (l) =>
-        l.enabled &&
-        /(mail\.google|outlook\.|hotmail\.|yahoo\.|proton\.|icloud\.com\/mail|gmail|بريد|ايميل|إيميل|email|webmail)/i.test(
-          `${l.name} ${l.url}`
-        ) &&
-        normalizeSafeLinkUrl(l.url)
-    );
-    if (emailLink) {
-      const safeUrl = normalizeSafeLinkUrl(emailLink.url);
-      if (safeUrl) return safeUrl;
-    }
+    const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+    const isAndroid = /android/i.test(ua);
+    const isIOS = /iphone|ipad|ipod/i.test(ua);
     const lower = activeEmail.toLowerCase();
-    if (lower.endsWith("@gmail.com") || lower.endsWith("@googlemail.com")) {
-      return "https://mail.google.com/mail/u/0/#inbox";
-    }
-    if (
+    const fallbackMailto = encodeURIComponent("mailto:");
+
+    const isGmail =
+      !lower || lower.endsWith("@gmail.com") || lower.endsWith("@googlemail.com");
+    const isOutlook =
       lower.includes("@outlook.") ||
       lower.includes("@hotmail.") ||
-      lower.includes("@live.")
-    ) {
-      return "https://outlook.live.com/mail/0/inbox";
+      lower.includes("@live.");
+    const isYahoo = lower.includes("@yahoo.");
+    const isProton =
+      lower.includes("@proton.") || lower.includes("@protonmail.");
+    const isICloud = lower.includes("@icloud.") || lower.includes("@me.com");
+
+    if (isAndroid) {
+      if (isGmail) {
+        return `intent://#Intent;package=com.google.android.gm;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;S.browser_fallback_url=${fallbackMailto};end`;
+      }
+      if (isOutlook) {
+        return `intent://#Intent;package=com.microsoft.office.outlook;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;S.browser_fallback_url=${fallbackMailto};end`;
+      }
+      if (isYahoo) {
+        return `intent://#Intent;package=com.yahoo.mobile.client.android.mail;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;S.browser_fallback_url=${fallbackMailto};end`;
+      }
+      if (isProton) {
+        return `intent://#Intent;package=ch.protonmail.android;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;S.browser_fallback_url=${fallbackMailto};end`;
+      }
+      return "mailto:";
     }
-    if (lower.includes("@yahoo.")) {
-      return "https://mail.yahoo.com/";
+
+    if (isIOS) {
+      if (isGmail) return "googlegmail://";
+      if (isOutlook) return "ms-outlook://";
+      if (isYahoo) return "ymail://";
+      if (isProton) return "protonmail://";
+      if (isICloud) return "message://";
+      return "mailto:";
     }
-    if (lower.includes("@proton.") || lower.includes("@protonmail.")) {
-      return "https://mail.proton.me/";
-    }
-    if (lower.includes("@icloud.") || lower.includes("@me.com")) {
-      return "https://www.icloud.com/mail";
-    }
-    if (activeEmail) {
-      return `mailto:${encodeURIComponent(activeEmail)}`;
-    }
-    return "https://mail.google.com/";
+
+    return "mailto:";
   })();
   const emailTooltip = activeEmail
     ? `${copy.openEmailBtn} (${activeEmail})`
@@ -1307,8 +1314,6 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
                 </span>
                 <a
                   href={emailHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
                   aria-label={emailTooltip}
                   title={emailTooltip}
                   className="inline-flex items-center gap-1.5 px-2 py-1 text-xs font-medium text-white bg-blue-800/80 hover:bg-blue-800 border border-blue-400/30 rounded-lg shadow-sm transition-colors min-h-[32px] whitespace-nowrap shrink-0"
@@ -1427,8 +1432,6 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
             </span>
             <a
               href={emailHref}
-              target="_blank"
-              rel="noopener noreferrer"
               aria-label={emailTooltip}
               title={emailTooltip}
               className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-white bg-blue-800/80 hover:bg-blue-800 border border-blue-400/30 rounded-lg shadow-sm transition-colors min-h-[30px] whitespace-nowrap shrink-0"

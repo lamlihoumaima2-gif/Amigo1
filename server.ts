@@ -16,8 +16,19 @@ const ai = new GoogleGenAI({
   httpOptions: { headers: { "User-Agent": "aistudio-build" } },
 });
 
-const CHAT_MODEL = "gemini-flash-lite-latest";
-const CODING_MODEL = "gemini-flash-lite-latest";
+const CHAT_MODEL = "gemini-3.5-flash-lite";
+const CODING_MODEL = "gemini-3.5-flash-lite";
+
+function getGeminiTimeoutMs(model: string, hasBinaryMedia: boolean): number {
+  if (
+    model === "gemini-4-hydrogen" ||
+    model === "gemini-helium" ||
+    model === "gemini-flash-latest"
+  ) {
+    return 20000;
+  }
+  return hasBinaryMedia ? 26000 : 16000;
+}
 
 type ProviderName = "Gemini" | "Groq";
 
@@ -90,25 +101,37 @@ function getAvailableBrains(): AvailableBrainItem[] {
   const hasGroq = Boolean(process.env.GROQ_API_KEY?.trim());
   return [
     {
-      id: "Gemini:gemini-flash-lite-latest",
-      provider: "Gemini",
-      model: "gemini-flash-lite-latest",
-      modelLabel: formatModelLabel("gemini-flash-lite-latest"),
-      accountLabel: getProviderAccountLabel("Gemini"),
-      speedTagAr: "فلاش 1 · فائق السرعة (أقل من 1ث) · صور وصوت وأدوات وبحث",
-      speedTagFr: "Flash 1 · Ultra rapide (<1s) · Média, outils & web",
-      available: hasGemini,
-      supportsMedia: true,
-      supportsWebSearch: true,
-    },
-    {
       id: "Gemini:gemini-3.5-flash-lite",
       provider: "Gemini",
       model: "gemini-3.5-flash-lite",
       modelLabel: formatModelLabel("gemini-3.5-flash-lite"),
       accountLabel: getProviderAccountLabel("Gemini"),
-      speedTagAr: "فلاش 2 · خفيف وسريع (3.5 Lite) · صور وصوت وأدوات",
-      speedTagFr: "Flash 2 · Léger & rapide (3.5 Lite) · Média & outils",
+      speedTagAr: "الأسرع فعلياً (~0.5ث) · مثالي للمحادثة السريعة والأدوات",
+      speedTagFr: "Le plus rapide (~0,5s) · Chat rapide & outils",
+      available: hasGemini,
+      supportsMedia: true,
+      supportsWebSearch: true,
+    },
+    {
+      id: "Gemini:gemini-4-hydrogen",
+      provider: "Gemini",
+      model: "gemini-4-hydrogen",
+      modelLabel: formatModelLabel("gemini-4-hydrogen"),
+      accountLabel: getProviderAccountLabel("Gemini"),
+      speedTagAr: "أذكى للبرمجة والتحليل (Gemini 4 Hydrogen · ~11ث)",
+      speedTagFr: "Plus intelligent pour le code & l'analyse (~11s)",
+      available: hasGemini,
+      supportsMedia: true,
+      supportsWebSearch: true,
+    },
+    {
+      id: "Gemini:gemini-flash-lite-latest",
+      provider: "Gemini",
+      model: "gemini-flash-lite-latest",
+      modelLabel: formatModelLabel("gemini-flash-lite-latest"),
+      accountLabel: getProviderAccountLabel("Gemini"),
+      speedTagAr: "احتياطي سريع (~5ث) · صور وصوت وأدوات وبحث",
+      speedTagFr: "Secours rapide (~5s) · Média, outils & web",
       available: hasGemini,
       supportsMedia: true,
       supportsWebSearch: true,
@@ -119,44 +142,8 @@ function getAvailableBrains(): AvailableBrainItem[] {
       model: "gemini-flash-latest",
       modelLabel: formatModelLabel("gemini-flash-latest"),
       accountLabel: getProviderAccountLabel("Gemini"),
-      speedTagAr: "فلاش 3 · متوازن وأقوى للمهام المتوسطة",
-      speedTagFr: "Flash 3 · Équilibré & plus complet",
-      available: hasGemini,
-      supportsMedia: true,
-      supportsWebSearch: true,
-    },
-    {
-      id: "Groq:llama-3.3-70b-versatile",
-      provider: "Groq",
-      model: "llama-3.3-70b-versatile",
-      modelLabel: formatModelLabel("llama-3.3-70b-versatile"),
-      accountLabel: getProviderAccountLabel("Groq"),
-      speedTagAr: "سريع وذكي · محادثة وأدوات نصية",
-      speedTagFr: "Rapide & précis · Texte & outils",
-      available: hasGroq,
-      supportsMedia: false,
-      supportsWebSearch: false,
-    },
-    {
-      id: "Groq:llama-3.1-8b-instant",
-      provider: "Groq",
-      model: "llama-3.1-8b-instant",
-      modelLabel: formatModelLabel("llama-3.1-8b-instant"),
-      accountLabel: getProviderAccountLabel("Groq"),
-      speedTagAr: "استجابة فورية خفيفة جداً للمهام السريعة",
-      speedTagFr: "Instantané & ultra-léger · Tâches rapides",
-      available: hasGroq,
-      supportsMedia: false,
-      supportsWebSearch: false,
-    },
-    {
-      id: "Gemini:gemini-4-hydrogen",
-      provider: "Gemini",
-      model: "gemini-4-hydrogen",
-      modelLabel: formatModelLabel("gemini-4-hydrogen"),
-      accountLabel: getProviderAccountLabel("Gemini"),
-      speedTagAr: "سريع ومتوازن (Gemini 4 Hydrogen) · صور وصوت وأدوات",
-      speedTagFr: "Rapide & équilibré (Gemini 4 Hydrogen) · Média & outils",
+      speedTagAr: "متوازن لكنه قد يتأخر أحياناً (مهلة 38ث)",
+      speedTagFr: "Équilibré mais parfois lent (délai 38s)",
       available: hasGemini,
       supportsMedia: true,
       supportsWebSearch: true,
@@ -167,17 +154,41 @@ function getAvailableBrains(): AvailableBrainItem[] {
       model: "gemini-helium",
       modelLabel: formatModelLabel("gemini-helium"),
       accountLabel: getProviderAccountLabel("Gemini"),
-      speedTagAr: "تحليل عميق للمسائل المعقدة والبرمجة",
-      speedTagFr: "Raisonnement avancé & code complexe",
+      speedTagAr: "تحليل عميق ثقيل (قد يتأخر — مهلة 38ث)",
+      speedTagFr: "Raisonnement profond (parfois lent — délai 38s)",
       available: hasGemini,
       supportsMedia: true,
       supportsWebSearch: true,
+    },
+    {
+      id: "Groq:llama-3.3-70b-versatile",
+      provider: "Groq",
+      model: "llama-3.3-70b-versatile",
+      modelLabel: formatModelLabel("llama-3.3-70b-versatile"),
+      accountLabel: getProviderAccountLabel("Groq"),
+      speedTagAr: "سريع وذكي · يتطلب مفتاح Groq مفعّلاً",
+      speedTagFr: "Rapide & précis · Nécessite une clé Groq active",
+      available: hasGroq,
+      supportsMedia: false,
+      supportsWebSearch: false,
+    },
+    {
+      id: "Groq:llama-3.1-8b-instant",
+      provider: "Groq",
+      model: "llama-3.1-8b-instant",
+      modelLabel: formatModelLabel("llama-3.1-8b-instant"),
+      accountLabel: getProviderAccountLabel("Groq"),
+      speedTagAr: "خفيف جداً · يتطلب مفتاح Groq مفعّلاً",
+      speedTagFr: "Ultra-léger · Nécessite une clé Groq active",
+      available: hasGroq,
+      supportsMedia: false,
+      supportsWebSearch: false,
     },
   ];
 }
 
 function buildFallbackChain(
-  _isCoding: boolean,
+  isCoding: boolean,
   hasBinaryMedia = false,
   useWebSearch = false,
   isRepoTask = false,
@@ -190,34 +201,33 @@ function buildFallbackChain(
 
   if (hasBinaryMedia) {
     if (hasGemini) {
+      autoChain.push({ provider: "Gemini", model: "gemini-3.5-flash-lite" });
       autoChain.push({ provider: "Gemini", model: "gemini-flash-lite-latest" });
-      autoChain.push({ provider: "Gemini", model: "gemini-helium" });
     }
   } else if (useWebSearch) {
     if (hasGemini) {
+      autoChain.push({ provider: "Gemini", model: "gemini-3.5-flash-lite" });
       autoChain.push({ provider: "Gemini", model: "gemini-flash-lite-latest" });
-      autoChain.push({ provider: "Gemini", model: "gemini-helium" });
     }
     if (hasGroq) {
       autoChain.push({ provider: "Groq", model: "llama-3.3-70b-versatile" });
     }
-  } else if (isRepoTask && hasGemini) {
-    // Multi-step GitHub/Vercel repository edits run in 2-5s on gemini-flash-lite-latest with Groq/helium fallback
+  } else if ((isCoding || isRepoTask) && hasGemini) {
+    // Fast reliable multi-round tool execution on 3.5-Lite (Hydrogen stays selectable manually)
+    autoChain.push({ provider: "Gemini", model: "gemini-3.5-flash-lite" });
     autoChain.push({ provider: "Gemini", model: "gemini-flash-lite-latest" });
+    autoChain.push({ provider: "Gemini", model: "gemini-4-hydrogen" });
     if (hasGroq) {
       autoChain.push({ provider: "Groq", model: "llama-3.3-70b-versatile" });
     }
-    autoChain.push({ provider: "Gemini", model: "gemini-helium" });
   } else {
-    // Primary: Gemini Flash-Lite (0.8-2s, full media/tools/search) with Groq & Gemini Helium fallback
     if (hasGemini) {
+      autoChain.push({ provider: "Gemini", model: "gemini-3.5-flash-lite" });
       autoChain.push({ provider: "Gemini", model: "gemini-flash-lite-latest" });
+      autoChain.push({ provider: "Gemini", model: "gemini-4-hydrogen" });
     }
     if (hasGroq) {
       autoChain.push({ provider: "Groq", model: "llama-3.3-70b-versatile" });
-    }
-    if (hasGemini) {
-      autoChain.push({ provider: "Gemini", model: "gemini-helium" });
     }
   }
 
@@ -1693,6 +1703,14 @@ async function executeAgentTool(
     const isReadOnlyRepoTool =
       name === "list_files" || name === "search_in_file" || name === "read_file";
 
+    const requestedSource =
+      args.source === "github" || args.source === "local_live" ? args.source : "auto";
+    const prefersGithubForThisCall =
+      requestedSource === "github" ||
+      (requestedSource === "auto" &&
+        isReadOnlyRepoTool &&
+        /(github|جيت|جيتهب|جيت هب)/i.test(ctx.latestUserText));
+
     if ((!token || !repoInfo) && (!isReadOnlyRepoTool || !isLocalLiveWorkspace)) {
       return {
         status: "error",
@@ -1704,10 +1722,11 @@ async function executeAgentTool(
     }
 
     const hasGithub = Boolean(token && repoInfo);
-    const branch =
-      hasGithub && (!isReadOnlyRepoTool || !isLocalLiveWorkspace)
-        ? await resolveBranchName(token, repoInfo!.owner, repoInfo!.repo, requestedBranch)
-        : requestedBranch;
+    const shouldResolveBranch =
+      hasGithub && (!isReadOnlyRepoTool || !isLocalLiveWorkspace || prefersGithubForThisCall);
+    const branch = shouldResolveBranch
+      ? await resolveBranchName(token, repoInfo!.owner, repoInfo!.repo, requestedBranch)
+      : requestedBranch;
     const ghHeaders = {
       Authorization: `Bearer ${token}`,
       Accept: "application/vnd.github+json",
@@ -1818,12 +1837,13 @@ async function executeAgentTool(
       const matches: Array<{ path: string; line: number; snippet: string }> = [];
       const searchedFiles: string[] = [];
       let usedLocalLive = false;
+      let usedGithub = false;
 
       await Promise.all(
         filesToSearch.map(async (p) => {
           try {
             let contentText: string | null = null;
-            const localAbs = resolveSafeLocalReadPath(p);
+            const localAbs = prefersGithubForThisCall ? null : resolveSafeLocalReadPath(p);
             if (localAbs) {
               contentText = fs.readFileSync(localAbs, "utf8");
               usedLocalLive = true;
@@ -1834,6 +1854,7 @@ async function executeAgentTool(
               const data = (await res.json()) as { content?: string; encoding?: string };
               if (data.encoding !== "base64" || typeof data.content !== "string") return;
               contentText = Buffer.from(data.content.replace(/\n/g, ""), "base64").toString("utf8");
+              usedGithub = true;
             }
             if (contentText === null) return;
             searchedFiles.push(p);
@@ -1856,20 +1877,21 @@ async function executeAgentTool(
         })
       );
 
+      const sourceLabel = usedLocalLive && !usedGithub ? "local_live" : "github";
       executedActions.push({
         type: "githubAction",
         label:
           lang === "fr"
-            ? `${usedLocalLive ? "Code actif" : "GitHub"} : recherche « ${query} » (${matches.length})`
-            : `${usedLocalLive ? "النسخة الحية" : "GitHub"}: بحث عن «${query}» (${matches.length} نتيجة)`,
+            ? `${sourceLabel === "local_live" ? "Code actif" : "GitHub"} : recherche « ${query} » (${matches.length})`
+            : `${sourceLabel === "local_live" ? "النسخة الحية" : "GitHub"}: بحث عن «${query}» (${matches.length} نتيجة)`,
         payload: { operation: "read_file", path: targetPath || undefined },
       });
 
       return {
         status: "ok",
-        source: usedLocalLive ? "local_live" : "github",
+        source: sourceLabel,
         query,
-        branch: usedLocalLive ? "local_live" : branch,
+        branch: sourceLabel === "local_live" ? "local_live" : branch,
         searchedFiles,
         totalMatches: matches.length,
         truncated: matches.length >= 35,
@@ -1894,7 +1916,7 @@ async function executeAgentTool(
       let decoded = "";
       let fileSize = 0;
       let readSource: "local_live" | "github" = "github";
-      const localAbs = resolveSafeLocalReadPath(filePath);
+      const localAbs = prefersGithubForThisCall ? null : resolveSafeLocalReadPath(filePath);
       if (localAbs) {
         decoded = fs.readFileSync(localAbs, "utf8");
         fileSize = Buffer.byteLength(decoded, "utf8");
@@ -2006,14 +2028,58 @@ async function executeAgentTool(
         };
       }
 
-      const rawOldText = typeof args.oldText === "string" ? args.oldText : "";
-      const rawNewText = typeof args.newText === "string" ? args.newText : "";
+      const rawEditsArray = Array.isArray(args.edits) ? args.edits : null;
+      const editItems: Array<{
+        oldText: string;
+        newText: string;
+        startLine: number | null;
+        endLine: number | null;
+      }> = [];
+
+      if (rawEditsArray && rawEditsArray.length > 0) {
+        for (const item of rawEditsArray.slice(0, 12)) {
+          const obj = (item ?? {}) as Record<string, unknown>;
+          const ot = typeof obj.oldText === "string" ? obj.oldText : "";
+          const nt = typeof obj.newText === "string" ? obj.newText : "";
+          const sl =
+            typeof obj.startLine === "number" && Number.isFinite(obj.startLine)
+              ? Math.max(1, Math.floor(obj.startLine))
+              : null;
+          const el =
+            typeof obj.endLine === "number" && Number.isFinite(obj.endLine)
+              ? Math.max(sl ?? 1, Math.floor(obj.endLine))
+              : null;
+          if (!ot) {
+            return {
+              status: "error",
+              path: filePath,
+              message: "Every entry in edits[] must have a non-empty oldText string.",
+            };
+          }
+          editItems.push({ oldText: ot, newText: nt, startLine: sl, endLine: el });
+        }
+      } else {
+        const rawOldText = typeof args.oldText === "string" ? args.oldText : "";
+        const rawNewText = typeof args.newText === "string" ? args.newText : "";
+        if (!rawOldText) {
+          return {
+            status: "error",
+            message: "Provide either edits[] (for multiple changes in one commit) or a non-empty oldText snippet.",
+          };
+        }
+        const sl =
+          typeof args.startLine === "number" && Number.isFinite(args.startLine)
+            ? Math.max(1, Math.floor(args.startLine))
+            : null;
+        const el =
+          typeof args.endLine === "number" && Number.isFinite(args.endLine)
+            ? Math.max(sl ?? 1, Math.floor(args.endLine))
+            : null;
+        editItems.push({ oldText: rawOldText, newText: rawNewText, startLine: sl, endLine: el });
+      }
+
       const commitMessage =
         sanitizeString(args.commitMessage, 160) || `chore(amigo): update ${filePath}`;
-
-      if (!rawOldText) {
-        return { status: "error", message: "oldText must be a non-empty exact snippet from the file." };
-      }
 
       const getRes = await withTimeout(
         fetch(`${contentsUrl}?ref=${encodeURIComponent(branch)}`, { headers: ghHeaders }),
@@ -2038,39 +2104,62 @@ async function executeAgentTool(
 
       const existingText = Buffer.from(existingData.content.replace(/\n/g, ""), "base64").toString("utf8");
       const usesCrLf = existingText.includes("\r\n");
-      const normalizedExisting = usesCrLf ? existingText.replace(/\r\n/g, "\n") : existingText;
-      const normalizedOld = rawOldText.replace(/\r\n/g, "\n");
-      const normalizedNew = rawNewText.replace(/\r\n/g, "\n");
-      const startLine =
-        typeof args.startLine === "number" && Number.isFinite(args.startLine)
-          ? Math.max(1, Math.floor(args.startLine))
-          : null;
-      const endLine =
-        typeof args.endLine === "number" && Number.isFinite(args.endLine)
-          ? Math.max(startLine ?? 1, Math.floor(args.endLine))
-          : null;
+      let workingText = usesCrLf ? existingText.replace(/\r\n/g, "\n") : existingText;
 
-      const patchResult = applyFlexiblePatch(
-        normalizedExisting,
-        normalizedOld,
-        normalizedNew,
-        startLine,
-        endLine
-      );
-      if (!patchResult.ok) {
-        return {
-          status: "error",
-          path: filePath,
-          reason: patchResult.reason,
-          message: patchResult.message,
-          ...(patchResult.candidates ? { candidates: patchResult.candidates } : {}),
-        };
+      const appliedEdits: Array<{
+        index: number;
+        matchMode: "exact" | "whitespace_normalized" | "flexible_whitespace";
+        matchedStartLine: number;
+        matchedEndLine: number;
+      }> = [];
+
+      for (let idx = 0; idx < editItems.length; idx++) {
+        const item = editItems[idx];
+        const normalizedOld = item.oldText.replace(/\r\n/g, "\n");
+        const normalizedNew = item.newText.replace(/\r\n/g, "\n");
+        const patchResult = applyFlexiblePatch(
+          workingText,
+          normalizedOld,
+          normalizedNew,
+          item.startLine,
+          item.endLine
+        );
+        if (!patchResult.ok) {
+          let syncMismatch = false;
+          const localAbs = resolveSafeLocalReadPath(filePath);
+          if (localAbs && patchResult.reason === "not_found") {
+            try {
+              const localNorm = fs.readFileSync(localAbs, "utf8").replace(/\r\n/g, "\n");
+              if (applyFlexiblePatch(localNorm, normalizedOld, normalizedNew, item.startLine, item.endLine).ok) {
+                syncMismatch = true;
+              }
+            } catch {
+              // ignore local sync check errors
+            }
+          }
+          return {
+            status: "error",
+            path: filePath,
+            failedEditIndex: idx,
+            totalEditsRequested: editItems.length,
+            reason: patchResult.reason,
+            syncMismatch,
+            message: syncMismatch
+              ? "The snippet exists in the local live workspace, NOT in GitHub yet. Call read_file with source='github' on this file to inspect GitHub's exact lines, then retry patch_file."
+              : patchResult.message,
+            ...(patchResult.candidates ? { candidates: patchResult.candidates } : {}),
+          };
+        }
+        workingText = patchResult.updatedText;
+        appliedEdits.push({
+          index: idx,
+          matchMode: patchResult.matchMode,
+          matchedStartLine: patchResult.matchedStartLine,
+          matchedEndLine: patchResult.matchedEndLine,
+        });
       }
 
-      let updatedText = patchResult.updatedText;
-      if (usesCrLf) {
-        updatedText = updatedText.replace(/\n/g, "\r\n");
-      }
+      let updatedText = usesCrLf ? workingText.replace(/\n/g, "\r\n") : workingText;
 
       if (!updatedText.trim() || updatedText.length > MAX_WRITE_FILE_CHARS) {
         return { status: "error", message: `Updated file must be non-empty and under ${Math.round(MAX_WRITE_FILE_CHARS / 1000)}KB.` };
@@ -2118,16 +2207,21 @@ async function executeAgentTool(
           : null;
       executedActions.push({
         type: "githubAction",
-        label: lang === "fr" ? `GitHub : modifié ${filePath}` : `GitHub: تم تعديل ${filePath}`,
+        label:
+          lang === "fr"
+            ? `GitHub : modifié ${filePath} (${appliedEdits.length} modif.)`
+            : `GitHub: تم تعديل ${filePath} (${appliedEdits.length} تعديل)`,
         payload: { operation: "write_file", path: filePath, commitUrl },
       });
       return {
         status: "written",
         path: filePath,
         branch,
-        matchMode: patchResult.matchMode,
-        matchedStartLine: patchResult.matchedStartLine,
-        matchedEndLine: patchResult.matchedEndLine,
+        editsApplied: appliedEdits.length,
+        matchMode: appliedEdits[0]?.matchMode,
+        matchedStartLine: appliedEdits[0]?.matchedStartLine,
+        matchedEndLine: appliedEdits[0]?.matchedEndLine,
+        appliedEdits,
         commitSha: typeof putData.commit?.sha === "string" ? putData.commit.sha : null,
         commitUrl,
         localSynced,
@@ -2888,6 +2982,11 @@ const baseFunctionTools = [
           description:
             "Optional repository-relative file path (e.g., src/App.tsx). If omitted, searches all main UI and style files automatically.",
         },
+        source: {
+          type: "string",
+          enum: ["auto", "local_live", "github"],
+          description: "Use 'github' when checking what is actually committed on GitHub before patching.",
+        },
       },
       required: ["query"],
     },
@@ -2896,7 +2995,7 @@ const baseFunctionTools = [
     type: "function" as const,
     name: "read_file",
     description:
-      "Read UTF-8 content of a file in the connected GitHub repository (supports optional startLine/endLine for large files). Always inspect before editing.",
+      "Read UTF-8 content of a file (supports optional startLine/endLine for large files). Pass source='github' when inspecting the exact GitHub file before calling patch_file.",
     parameters: {
       type: "object",
       properties: {
@@ -2912,6 +3011,11 @@ const baseFunctionTools = [
           type: "integer",
           description: "Optional 1-indexed end line.",
         },
+        source: {
+          type: "string",
+          enum: ["auto", "local_live", "github"],
+          description: "Use 'github' to read the exact file currently stored on GitHub.",
+        },
       },
       required: ["path"],
     },
@@ -2920,7 +3024,7 @@ const baseFunctionTools = [
     type: "function" as const,
     name: "patch_file",
     description:
-      "Surgically edit any app file in the connected GitHub repository by replacing one unique snippet (oldText -> newText) and committing immediately (triggers Vercel auto-deploy). Tolerates minor whitespace/indentation/CRLF differences and returns candidate line numbers if not found. Preferred over write_file for existing files.",
+      "Surgically edit any app file in the connected GitHub repository and commit ONCE atomically (triggers one Vercel auto-deploy). STRONGLY PREFERRED: pass edits[] to apply multiple replacements in the same file in ONE single commit (e.g. interface + Arabic + French translations in src/types.ts, or desktop + mobile headers in src/App.tsx). Also accepts single oldText/newText. Tolerates minor whitespace/indentation/CRLF differences and returns candidate line numbers (and syncMismatch flag) if not found.",
     parameters: {
       type: "object",
       properties: {
@@ -2928,13 +3032,39 @@ const baseFunctionTools = [
           type: "string",
           description: "Repository-relative file path.",
         },
+        edits: {
+          type: "array",
+          description: "Recommended for multi-location edits in the same file: up to 12 replacements applied atomically in ONE commit.",
+          items: {
+            type: "object",
+            properties: {
+              oldText: {
+                type: "string",
+                description: "Unique snippet currently in the file.",
+              },
+              newText: {
+                type: "string",
+                description: "Replacement snippet.",
+              },
+              startLine: {
+                type: "integer",
+                description: "Optional 1-indexed start line to narrow matching.",
+              },
+              endLine: {
+                type: "integer",
+                description: "Optional 1-indexed end line to narrow matching.",
+              },
+            },
+            required: ["oldText", "newText"],
+          },
+        },
         oldText: {
           type: "string",
-          description: "Unique snippet currently in the file (copied from read_file or search_in_file).",
+          description: "Single-edit mode: unique snippet currently in the file.",
         },
         newText: {
           type: "string",
-          description: "Replacement snippet.",
+          description: "Single-edit mode: replacement snippet.",
         },
         startLine: {
           type: "integer",
@@ -2949,7 +3079,7 @@ const baseFunctionTools = [
           description: "Clear short commit message describing the change.",
         },
       },
-      required: ["path", "oldText", "newText", "commitMessage"],
+      required: ["path", "commitMessage"],
     },
   },
   {
@@ -3153,7 +3283,7 @@ function buildSystemInstruction(
     "PERSONAL DATA ACCESS: You HAVE direct read and write access to the authenticated user's Personal Profile, Context Summary, Saved Skill Entries, Active Agreement Rules, Saved Commands, and Connected Apps & Pages shown below. Answer directly and accurately using the exact values below when asked.",
     "TAKE ACTION DIRECTLY: Whenever the user asks you to check, read, update, create, delete, build a feature, connect a link/app/page, deploy, switch language, open a tab, or inspect/edit code, execute the needed tools immediately in the same turn and report the concrete result.",
     "PLAIN HUMAN LANGUAGE ONLY: NEVER mention internal tool or function names in your replies to the user.",
-    "UI, COLORS & THEME EDITS: Whenever the user asks to change the app color, accent color, theme, background, or light/dark mode, ALWAYS call setAppTheme FIRST so the color and theme apply instantaneously across the entire live app. If the user ALSO or SPECIFICALLY asks to change the source code in the repository (تغيير الكود / تعديل الكود / إضافة زر جديد), follow this fast flow: (1) call search_in_file or read_file on the target files (if truncated, follow nextStartLine), (2) call patch_file (with startLine/endLine if needed) for every required file so both UI and parent wiring stay consistent! If patch_file returns candidate line numbers, retry once immediately with those exact lines. NEVER loop read_file repeatedly or stop after search_in_file without calling patch_file.",
+    "UI, COLORS, THEME & ADDING BUTTONS/FIELDS: Whenever the user asks to change the app color, accent color, theme, background, or light/dark mode, ALWAYS call setAppTheme FIRST so the color and theme apply instantaneously across the entire live app. Whenever the user asks to ADD a new button/field or modify source code (إضافة زر / خانة / ميزة / تعديل الكود), follow this fast atomic flow: (1) call search_in_file or read_file (with source='github' when preparing to patch or verifying GitHub) on the exact target files, (2) call patch_file using the edits[] array so ALL changes inside each file commit ONCE atomically (e.g., src/types.ts interface + Arabic + French labels in ONE commit; src/App.tsx desktop header + mobile top bar in ONE commit; src/components/ChatView.tsx props + button JSX in ONE commit). Keep TypeScript types consistent across parent & child files. If patch_file returns candidate line numbers or syncMismatch=true, immediately read_file with source='github' on those lines and retry once. NEVER loop read_file repeatedly, NEVER make 3 separate commits to the same file, and NEVER stop after search_in_file without calling patch_file.",
     "CONNECTED APPS & PAGES: To save a new external app/page link, call addConnectedLink. To read live content, latest news, HTML, RSS, or JSON from any connected app or web page URL, call fetch_connected_page directly.",
     "EXECUTING CODE & COMMITS: NEVER claim an edit or commit succeeded unless patch_file/write_file/delete_file returned status 'written' or 'deleted'. If GitHub returns HTTP 401/403, explain clearly that the GitHub token needs write permission on the repository instead of pretending it succeeded.",
     "Do not invent fake data or claim you executed an action unless you actually called the corresponding tool and got a successful result.",
@@ -3478,10 +3608,18 @@ async function createServer() {
     let lastError: unknown = null;
     let sawRateLimit = false;
 
-    const MAX_TOOL_ROUNDS = 8;
-    const geminiTimeoutMs = hasBinaryMedia ? 28000 : 18000;
+    const MAX_TOOL_ROUNDS = 10;
+    const CANDIDATE_BUDGET_MS = 52000;
+    const hasCommittedWrite = (actions: ExecutedAction[]) =>
+      actions.some(
+        (a) =>
+          a.type === "githubAction" &&
+          (a.payload.operation === "write_file" || a.payload.operation === "delete_file")
+      );
 
     for (const candidate of chain) {
+      const candidateStartMs = Date.now();
+      const baseRoundTimeoutMs = getGeminiTimeoutMs(candidate.model, hasBinaryMedia);
       try {
         if (candidate.provider === "Gemini") {
           const executedActions: ExecutedAction[] = [];
@@ -3490,17 +3628,33 @@ async function createServer() {
           let finalText = "";
 
           for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-            const interaction = await withTimeout(
-              ai.interactions.create({
-                model: candidate.model,
-                input: runningInput as Parameters<typeof ai.interactions.create>[0]["input"],
-                system_instruction: systemInstruction,
-                tools: selectedTools,
-                store: false,
-              }),
-              geminiTimeoutMs,
-              `Gemini(${candidate.model}-r${round + 1})`
-            );
+            const remainingBudgetMs = CANDIDATE_BUDGET_MS - (Date.now() - candidateStartMs);
+            if (remainingBudgetMs < 3500) {
+              if (hasCommittedWrite(executedActions)) {
+                break;
+              }
+              throw new Error(`Time budget exceeded for Gemini(${candidate.model})`);
+            }
+            const roundTimeoutMs = Math.min(baseRoundTimeoutMs, remainingBudgetMs);
+            let interaction;
+            try {
+              interaction = await withTimeout(
+                ai.interactions.create({
+                  model: candidate.model,
+                  input: runningInput as Parameters<typeof ai.interactions.create>[0]["input"],
+                  system_instruction: systemInstruction,
+                  tools: selectedTools,
+                  store: false,
+                }),
+                roundTimeoutMs,
+                `Gemini(${candidate.model}-r${round + 1})`
+              );
+            } catch (roundErr) {
+              if (hasCommittedWrite(executedActions)) {
+                break;
+              }
+              throw roundErr;
+            }
 
             const steps = (interaction.steps ?? []) as Array<Record<string, unknown>>;
             const roundSources = extractGroundingSources({ steps });
@@ -3540,21 +3694,43 @@ async function createServer() {
             }
           }
 
-          const reply =
+          const committedLabels = executedActions
+            .filter(
+              (a) =>
+                a.type === "githubAction" &&
+                (a.payload.operation === "write_file" || a.payload.operation === "delete_file")
+            )
+            .map((a) => a.label);
+          const baseReply =
             finalText ||
-            (executedActions.length > 0
+            (committedLabels.length > 0
               ? lang === "fr"
-                ? "Actions exécutées avec succès."
-                : "تم تنفيذ الإجراءات المطلوبة."
-              : "");
+                ? `Modifications enregistrées sur GitHub :\n${committedLabels.map((l) => `- ${l}`).join("\n")}\n\nSi une autre étape reste à compléter, dis-le-moi et je la termine immédiatement.`
+                : `تم تنفيذ وحفظ التعديلات التالية على GitHub:\n${committedLabels.map((l) => `- ${l}`).join("\n")}\n\nإذا بقيت خطوة أخرى لإكمالها، أخبرني وسأتابعها فورًا.`
+              : executedActions.length > 0
+                ? lang === "fr"
+                  ? "Actions exécutées avec succès."
+                  : "تم تنفيذ الإجراءات المطلوبة."
+                : "");
 
-          if (!reply) {
+          if (!baseReply) {
             throw new Error(`Empty response from Gemini(${candidate.model})`);
           }
 
+          const stayedOnManual =
+            usedManual &&
+            chain[0]?.provider === "Gemini" &&
+            chain[0]?.model === candidate.model;
+          const fellBackFromManual = usedManual && !stayedOnManual && chain[0];
+          const fallbackNote = fellBackFromManual
+            ? lang === "fr"
+              ? `\n\n_(Remarque : ${formatModelLabel(chain[0].model)} n'a pas répondu dans le délai imparti, j'ai donc utilisé ${formatModelLabel(candidate.model)}.)_`
+              : `\n\n_(ملاحظة: تعذّر ردّ ${formatModelLabel(chain[0].model)} ضمن المهلة، فاستُخدم ${formatModelLabel(candidate.model)} لإتمام طلبك.)_`
+            : "";
+
           const status = getSystemKeysStatus();
           res.json({
-            reply,
+            reply: baseReply + fallbackNote,
             actions: executedActions,
             sources: collectedSources.slice(0, 6),
             provider: "Gemini",
@@ -3565,12 +3741,8 @@ async function createServer() {
             missingKeys: status.missingKeys,
             modelProvider: "Gemini",
             modelUsed: candidate.model,
-            routingMode:
-              usedManual &&
-              chain[0]?.provider === "Gemini" &&
-              chain[0]?.model === candidate.model
-                ? "manual"
-                : "auto",
+            routingMode: stayedOnManual ? "manual" : "auto",
+            ...(fellBackFromManual ? { fallbackFrom: chain[0].model } : {}),
           });
           return;
         }
