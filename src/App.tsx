@@ -649,51 +649,7 @@ export default function App() {
   };
 
   const activeEmail = (accountProfile.email || firebaseUser?.email || "").trim();
-  const emailHref = (() => {
-    const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
-    const isAndroid = /android/i.test(ua);
-    const isIOS = /iphone|ipad|ipod/i.test(ua);
-    const lower = activeEmail.toLowerCase();
-    const fallbackMailto = encodeURIComponent("mailto:");
-
-    const isGmail =
-      !lower || lower.endsWith("@gmail.com") || lower.endsWith("@googlemail.com");
-    const isOutlook =
-      lower.includes("@outlook.") ||
-      lower.includes("@hotmail.") ||
-      lower.includes("@live.");
-    const isYahoo = lower.includes("@yahoo.");
-    const isProton =
-      lower.includes("@proton.") || lower.includes("@protonmail.");
-    const isICloud = lower.includes("@icloud.") || lower.includes("@me.com");
-
-    if (isAndroid) {
-      if (isGmail) {
-        return `intent://#Intent;package=com.google.android.gm;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;S.browser_fallback_url=${fallbackMailto};end`;
-      }
-      if (isOutlook) {
-        return `intent://#Intent;package=com.microsoft.office.outlook;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;S.browser_fallback_url=${fallbackMailto};end`;
-      }
-      if (isYahoo) {
-        return `intent://#Intent;package=com.yahoo.mobile.client.android.mail;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;S.browser_fallback_url=${fallbackMailto};end`;
-      }
-      if (isProton) {
-        return `intent://#Intent;package=ch.protonmail.android;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;S.browser_fallback_url=${fallbackMailto};end`;
-      }
-      return "mailto:";
-    }
-
-    if (isIOS) {
-      if (isGmail) return "googlegmail://";
-      if (isOutlook) return "ms-outlook://";
-      if (isYahoo) return "ymail://";
-      if (isProton) return "protonmail://";
-      if (isICloud) return "message://";
-      return "mailto:";
-    }
-
-    return "mailto:";
-  })();
+  const emailHref = activeEmail ? `mailto:${activeEmail}` : "mailto:";
   const emailTooltip = activeEmail
     ? `${copy.openEmailBtn} (${activeEmail})`
     : copy.openEmailBtn;
