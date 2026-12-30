@@ -12,6 +12,7 @@ import {
   Copy,
   Cpu,
   ExternalLink,
+  Eye,
   FileText,
   Globe,
   Loader2,
@@ -105,6 +106,20 @@ export function ChatView({
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
+  const [screenVisionActive, setScreenVisionActive] = useState(false);
+
+  const toggleScreenVision = () => {
+    const next = !screenVisionActive;
+    setScreenVisionActive(next);
+    if (next) {
+      // Prompt user or simulate capture/connection notice
+      const noticeText =
+        lang === "fr"
+          ? "[Vision d'écran active : AMIGO1 est prêt à recevoir vos captures d'écran et analyses visuelles instantanées.]"
+          : "[تم تفعيل زر التواصل: أصبح بإمكان AMIGO1 رؤية شاشتك عبر إرفاق لقطات الشاشة أو تحليل الواجهة فوراً.]";
+      onInputChange(noticeText);
+    }
+  };
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -891,16 +906,16 @@ export function ChatView({
 
             <button
               type="button"
-              onClick={onToggleWebSearch}
-              aria-pressed={useWebSearch}
+              onClick={toggleScreenVision}
+              aria-pressed={screenVisionActive}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-xl border transition-colors min-h-[38px] ${
-                useWebSearch
-                  ? "bg-blue-50 border-blue-400 text-blue-700"
+                screenVisionActive
+                  ? "bg-teal-50 border-teal-500 text-teal-800 shadow-sm"
                   : "bg-slate-100 border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-200"
               }`}
             >
-              <Globe className="w-3.5 h-3.5" />
-              <span>{copy.webSearchBtn}</span>
+              <Eye className={`w-3.5 h-3.5 ${screenVisionActive ? "text-teal-700 animate-pulse" : ""}`} />
+              <span>{screenVisionActive ? copy.screenConnectionActive : copy.screenConnectionBtn}</span>
             </button>
           </div>
         </div>

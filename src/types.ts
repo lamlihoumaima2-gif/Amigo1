@@ -403,6 +403,8 @@ export interface AppCopy {
   voiceClipLabel: string;
   webSearchBtn: string;
   chatParamsBtn: string;
+  screenConnectionBtn: string;
+  screenConnectionActive: string;
   attachmentTooLarge: string;
   attachmentUnsupported: string;
   attachmentLimitReached: string;
@@ -518,6 +520,8 @@ export const COPY: Record<AppLang, AppCopy> = {
     voiceClipLabel: "رسالة صوتية",
     webSearchBtn: "بحث الويب",
     chatParamsBtn: "براميتر المحادثة",
+    screenConnectionBtn: "زر التواصل",
+    screenConnectionActive: "متصل برؤية الشاشة",
     attachmentTooLarge: "حجم الملف كبير جداً (الحد الأقصى 2.8 ميجابايت للمرفق).",
     attachmentUnsupported: "نوع الملف غير مدعوم. يمكنك إرسال الصور، الصوت، PDF أو الملفات النصية.",
     attachmentLimitReached: "يمكن إرفاق 3 ملفات كحد أقصى في الرسالة الواحدة.",
@@ -637,6 +641,8 @@ export const COPY: Record<AppLang, AppCopy> = {
     voiceClipLabel: "Message vocal",
     webSearchBtn: "Recherche web",
     chatParamsBtn: "Paramètres du chat",
+    screenConnectionBtn: "Bouton de liaison",
+    screenConnectionActive: "Vision d'écran active",
     attachmentTooLarge: "Fichier trop volumineux (max 2,8 Mo par pièce jointe).",
     attachmentUnsupported: "Format non pris en charge (images, audio, PDF ou fichiers texte).",
     attachmentLimitReached: "Maximum 3 pièces jointes par message.",
