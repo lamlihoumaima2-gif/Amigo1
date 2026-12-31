@@ -187,65 +187,125 @@ function getAvailableBrains(): AvailableBrainItem[] {
   ];
 }
 
-function buildFallbackChain(
-  isCoding: boolean,
+type BrainSwitchSuggestion = {
+  provider: ProviderName;
+  model: string;
+  modelLabel: string;
+  accountLabel: string;
+};
+
+function toSuggestion(brain: AvailableBrainItem): BrainSwitchSuggestion {
+  return {
+    provider: brain.provider,
+    model: brain.model,
+    modelLabel: brain.modelLabel,
+    accountLabel: brain.accountLabel,
+  };
+}
+
+function pickSuggestedAlternative(
+  failedProvider?: ProviderName,
+  failedModel?: string,
+  hasBinaryMedia = false
+): BrainSwitchSuggestion | null {
+  const candidate = getAvailableBrains().find(
+    (b) =>
+      b.available &&
+      !(b.provider === failedProvider && b.model === failedModel) &&
+      (!hasBinaryMedia || b.supportsMedia)
+  );
+  return candidate ? toSuggestion(candidate) : null;
+}
+
+function selectManualBrain(
   hasBinaryMedia = false,
-  useWebSearch = false,
-  isRepoTask = false,
   brainPreference?: BrainPreferenceInput
-): { chain: RouterCandidate[]; usedManual: boolean } {
-  const hasGemini = Boolean(process.env.GEMINI_API_KEY?.trim());
-  const hasGroq = Boolean(process.env.GROQ_API_KEY?.trim());
+): {
+  selected: AvailableBrainItem | null;
+  requestedBrain: AvailableBrainItem | null;
+  unsupportedMedia: boolean;
+  missingRequested: boolean;
+  suggestedBrain: BrainSwitchSuggestion | null;
+} {
+  const brains = getAvailableBrains();
 
-  const autoChain: RouterCandidate[] = [];
-
-  if (hasBinaryMedia) {
-    if (hasGemini) {
-      autoChain.push({ provider: "Gemini", model: "gemini-3.5-flash-lite" });
-      autoChain.push({ provider: "Gemini", model: "gemini-flash-lite-latest" });
-    }
-  } else if (useWebSearch) {
-    if (hasGemini) {
-      autoChain.push({ provider: "Gemini", model: "gemini-3.5-flash-lite" });
-      autoChain.push({ provider: "Gemini", model: "gemini-flash-lite-latest" });
-    }
-    if (hasGroq) {
-      autoChain.push({ provider: "Groq", model: "llama-3.3-70b-versatile" });
-    }
-  } else if ((isCoding || isRepoTask) && hasGemini) {
-    // Fast reliable multi-round tool execution on 3.5-Lite (Hydrogen stays selectable manually)
-    autoChain.push({ provider: "Gemini", model: "gemini-3.5-flash-lite" });
-    autoChain.push({ provider: "Gemini", model: "gemini-flash-lite-latest" });
-    autoChain.push({ provider: "Gemini", model: "gemini-4-hydrogen" });
-    if (hasGroq) {
-      autoChain.push({ provider: "Groq", model: "llama-3.3-70b-versatile" });
-    }
-  } else {
-    if (hasGemini) {
-      autoChain.push({ provider: "Gemini", model: "gemini-3.5-flash-lite" });
-      autoChain.push({ provider: "Gemini", model: "gemini-flash-lite-latest" });
-      autoChain.push({ provider: "Gemini", model: "gemini-4-hydrogen" });
-    }
-    if (hasGroq) {
-      autoChain.push({ provider: "Groq", model: "llama-3.3-70b-versatile" });
-    }
-  }
-
-  let usedManual = false;
-  if (brainPreference?.mode === "manual" && brainPreference.model) {
-    const match = getAvailableBrains().find(
+  if (brainPreference?.model) {
+    const requested = brains.find(
       (b) =>
-        b.available &&
         b.model === brainPreference.model &&
         (!brainPreference.provider || b.provider === brainPreference.provider)
     );
-    if (match && !(hasBinaryMedia && !match.supportsMedia)) {
-      usedManual = true;
-      return { chain: [{ provider: match.provider, model: match.model }], usedManual };
+    if (!requested || !requested.available) {
+      return {
+        selected: null,
+        requestedBrain: requested ?? null,
+        unsupportedMedia: false,
+        missingRequested: true,
+        suggestedBrain: pickSuggestedAlternative(
+          requested?.provider,
+          requested?.model,
+          hasBinaryMedia
+        ),
+      };
     }
+    if (hasBinaryMedia && !requested.supportsMedia) {
+      return {
+        selected: null,
+        requestedBrain: requested,
+        unsupportedMedia: true,
+        missingRequested: false,
+        suggestedBrain: pickSuggestedAlternative(
+          requested.provider,
+          requested.model,
+          true
+        ),
+      };
+    }
+    return {
+      selected: requested,
+      requestedBrain: requested,
+      unsupportedMedia: false,
+      missingRequested: false,
+      suggestedBrain: null,
+    };
   }
 
-  return { chain: autoChain, usedManual };
+  const defaultBrain =
+    brains.find((b) => b.available && b.model === "gemini-3.5-flash-lite") ??
+    brains.find((b) => b.available) ??
+    null;
+
+  if (!defaultBrain) {
+    return {
+      selected: null,
+      requestedBrain: null,
+      unsupportedMedia: false,
+      missingRequested: false,
+      suggestedBrain: null,
+    };
+  }
+
+  if (hasBinaryMedia && !defaultBrain.supportsMedia) {
+    return {
+      selected: null,
+      requestedBrain: defaultBrain,
+      unsupportedMedia: true,
+      missingRequested: false,
+      suggestedBrain: pickSuggestedAlternative(
+        defaultBrain.provider,
+        defaultBrain.model,
+        true
+      ),
+    };
+  }
+
+  return {
+    selected: defaultBrain,
+    requestedBrain: defaultBrain,
+    unsupportedMedia: false,
+    missingRequested: false,
+    suggestedBrain: null,
+  };
 }
 
 const TRACKED_ENV_VARS: Array<{
@@ -347,16 +407,15 @@ function getSystemKeysStatus() {
     },
   ];
 
-  const { chain: defaultChain } = buildFallbackChain(false);
-  const first = defaultChain[0] ?? null;
-  const activeDefault = first
+  const { selected: defaultBrain } = selectManualBrain(false);
+  const activeDefault = defaultBrain
     ? {
-        provider: first.provider,
-        model: first.model,
-        modelLabel: formatModelLabel(first.model),
-        accountLabel: getProviderAccountLabel(first.provider),
-        maskedKey: getProviderMaskedKey(first.provider),
-        routingMode: "auto" as const,
+        provider: defaultBrain.provider,
+        model: defaultBrain.model,
+        modelLabel: defaultBrain.modelLabel,
+        accountLabel: defaultBrain.accountLabel,
+        maskedKey: getProviderMaskedKey(defaultBrain.provider),
+        routingMode: "manual" as const,
       }
     : null;
 
@@ -661,7 +720,7 @@ function sanitizeAppLiveContext(raw: unknown): AppLiveContextInput | undefined {
     themeMode: obj.themeMode === "dark" ? "dark" : "light",
     themeAccent: sanitizeString(obj.themeAccent, 30) || "blue",
     activeBrainLabel: sanitizeString(obj.activeBrainLabel, 80),
-    brainMode: obj.brainMode === "manual" ? "manual" : "auto",
+    brainMode: "manual",
     emailButtonHref: safeEmailHref,
     openModals,
     counts: {
@@ -3422,7 +3481,7 @@ async function createServer() {
     const isRepoTask = needsRepoTools(latestUserText);
     const rawPref = (req.body?.brainPreference ?? {}) as Record<string, unknown>;
     const brainPreference: BrainPreferenceInput = {
-      mode: rawPref.mode === "manual" ? "manual" : "auto",
+      mode: "manual",
       provider:
         rawPref.provider === "Groq"
           ? "Groq"
@@ -3431,17 +3490,14 @@ async function createServer() {
             : undefined,
       model: sanitizeString(rawPref.model, 80),
     };
-    const { chain, usedManual } = buildFallbackChain(
-      isCodingTask,
-      hasBinaryMedia,
-      useWebSearch,
-      isRepoTask,
-      brainPreference
-    );
+    const selection = selectManualBrain(hasBinaryMedia, brainPreference);
+    const chain: RouterCandidate[] = selection.selected
+      ? [{ provider: selection.selected.provider, model: selection.selected.model }]
+      : [];
     console.info("[AMIGO1] /api/amigo/chat", {
-      primary: chain[0]?.provider ?? "none",
-      model: chain[0]?.model ?? "none",
-      usedManual,
+      primary: selection.selected?.provider ?? "none",
+      model: selection.selected?.model ?? "none",
+      routingMode: "manual",
       hasGroqKey: Boolean(process.env.GROQ_API_KEY?.trim()),
       hasGeminiKey: Boolean(process.env.GEMINI_API_KEY?.trim()),
       hasBinaryMedia,
@@ -3449,16 +3505,53 @@ async function createServer() {
       isRepoTask,
     });
 
-    if (chain.length === 0) {
+    if (selection.unsupportedMedia && selection.requestedBrain) {
       const status = getSystemKeysStatus();
+      const reqLabel = selection.requestedBrain.modelLabel;
+      const sugLabel = selection.suggestedBrain?.modelLabel;
+      res.status(400).json({
+        code: "BRAIN_NO_MEDIA",
+        error:
+          lang === "fr"
+            ? sugLabel
+              ? `${reqLabel} ne prend pas en charge les images, fichiers PDF ou messages vocaux. Aucun changement automatique n'a été effectué — approuvez le passage à ${sugLabel} ou choisissez un autre cerveau manuellement.`
+              : `${reqLabel} ne prend pas en charge les images, fichiers PDF ou messages vocaux. Configurez GEMINI_API_KEY dans Settings > Secrets ou envoyez un texte.`
+            : sugLabel
+              ? `العقل المختار (${reqLabel}) لا يدعم الصور أو الملفات الصوتية أو PDF. لم يتم التبديل تلقائياً — وافق على التبديل إلى ${sugLabel} أو اختر عقلاً آخر يدوياً.`
+              : `العقل المختار (${reqLabel}) لا يدعم الصور أو الملفات الصوتية أو PDF. يرجى تفعيل GEMINI_API_KEY في Settings > Secrets أو إرسال رسالة نصية.`,
+        failedBrain: toSuggestion(selection.requestedBrain),
+        suggestedBrain: selection.suggestedBrain,
+        missingKeys: status.missingKeys,
+      });
+      return;
+    }
+
+    if (!selection.selected) {
+      const status = getSystemKeysStatus();
+      const reqLabel = selection.requestedBrain?.modelLabel || brainPreference.model;
+      const sugLabel = selection.suggestedBrain?.modelLabel;
       res.status(503).json({
-        error: hasBinaryMedia
-          ? lang === "fr"
-            ? "L'analyse des images, fichiers PDF et messages vocaux nécessite GEMINI_API_KEY dans Settings > Secrets."
-            : "تحليل الصور وملفات PDF والرسائل الصوتية يتطلب توفر GEMINI_API_KEY في Settings > Secrets."
-          : lang === "fr"
-            ? "Aucune clé API IA n'est configurée (GEMINI_API_KEY ou GROQ_API_KEY)."
-            : "لا يوجد أي مفتاح API مُعدّ حالياً (GEMINI_API_KEY أو GROQ_API_KEY).",
+        code: "BRAIN_UNAVAILABLE",
+        error:
+          selection.missingRequested && reqLabel
+            ? lang === "fr"
+              ? sugLabel
+                ? `Le cerveau sélectionné (${reqLabel}) est indisponible (clé manquante). Aucun changement automatique n'a été effectué — approuvez le passage à ${sugLabel} ou configurez la clé.`
+                : `Le cerveau sélectionné (${reqLabel}) est indisponible (clé manquante dans Settings > Secrets).`
+              : sugLabel
+                ? `العقل المختار (${reqLabel}) غير متاح حالياً بسبب نقص المفتاح. لم يتم التبديل تلقائياً — يمكنك الموافقة على التبديل إلى ${sugLabel} أو إضافة المفتاح.`
+                : `العقل المختار (${reqLabel}) غير متاح حالياً بسبب نقص المفتاح في Settings > Secrets.`
+            : hasBinaryMedia
+              ? lang === "fr"
+                ? "L'analyse des images, fichiers PDF et messages vocaux nécessite GEMINI_API_KEY dans Settings > Secrets."
+                : "تحليل الصور وملفات PDF والرسائل الصوتية يتطلب توفر GEMINI_API_KEY في Settings > Secrets."
+              : lang === "fr"
+                ? "Aucune clé API IA n'est configurée (GEMINI_API_KEY ou GROQ_API_KEY)."
+                : "لا يوجد أي مفتاح API مُعدّ حالياً (GEMINI_API_KEY أو GROQ_API_KEY).",
+        ...(selection.requestedBrain
+          ? { failedBrain: toSuggestion(selection.requestedBrain) }
+          : {}),
+        suggestedBrain: selection.suggestedBrain,
         missingKeys: status.missingKeys,
       });
       return;
@@ -3711,20 +3804,9 @@ async function createServer() {
             throw new Error(`Empty response from Gemini(${candidate.model})`);
           }
 
-          const stayedOnManual =
-            usedManual &&
-            chain[0]?.provider === "Gemini" &&
-            chain[0]?.model === candidate.model;
-          const fellBackFromManual = usedManual && !stayedOnManual && chain[0];
-          const fallbackNote = fellBackFromManual
-            ? lang === "fr"
-              ? `\n\n_(Remarque : ${formatModelLabel(chain[0].model)} n'a pas répondu dans le délai imparti, j'ai donc utilisé ${formatModelLabel(candidate.model)}.)_`
-              : `\n\n_(ملاحظة: تعذّر ردّ ${formatModelLabel(chain[0].model)} ضمن المهلة، فاستُخدم ${formatModelLabel(candidate.model)} لإتمام طلبك.)_`
-            : "";
-
           const status = getSystemKeysStatus();
           res.json({
-            reply: baseReply + fallbackNote,
+            reply: baseReply,
             actions: executedActions,
             sources: collectedSources.slice(0, 6),
             provider: "Gemini",
@@ -3735,8 +3817,7 @@ async function createServer() {
             missingKeys: status.missingKeys,
             modelProvider: "Gemini",
             modelUsed: candidate.model,
-            routingMode: stayedOnManual ? "manual" : "auto",
-            ...(fellBackFromManual ? { fallbackFrom: chain[0].model } : {}),
+            routingMode: "manual",
           });
           return;
         }
@@ -3880,12 +3961,7 @@ async function createServer() {
             missingKeys: status.missingKeys,
             modelProvider: candidate.provider,
             modelUsed: candidate.model,
-            routingMode:
-              usedManual &&
-              chain[0]?.provider === candidate.provider &&
-              chain[0]?.model === candidate.model
-                ? "manual"
-                : "auto",
+            routingMode: "manual",
           });
           return;
         }
@@ -3895,27 +3971,60 @@ async function createServer() {
           sawRateLimit = true;
         }
         console.warn(
-          `AMIGO1 router fallback from ${candidate.provider} (${candidate.model}):`,
+          `AMIGO1 manual brain failed for ${candidate.provider} (${candidate.model}):`,
           err instanceof Error ? err.message : String(err)
         );
       }
     }
 
     const status = getSystemKeysStatus();
+    const failedBrain = toSuggestion(selection.selected);
+    const suggestedBrain = pickSuggestedAlternative(
+      selection.selected.provider,
+      selection.selected.model,
+      hasBinaryMedia
+    );
+
     if (sawRateLimit) {
       res.status(429).json({
+        code: "BRAIN_RATE_LIMIT",
         error:
           lang === "fr"
-            ? "Tous les fournisseurs IA disponibles ont atteint leur limite de quota (429). Ajoutez GROQ_API_KEY ou GEMINI_API_KEY ou réessayez dans un instant."
-            : "وصلت جميع نماذج الذكاء الاصطناعي المتاحة حالياً إلى حد الاستخدام (429). يمكنك إضافة GROQ_API_KEY أو GEMINI_API_KEY كبديل احتياطي، أو المحاولة بعد قليل.",
+            ? suggestedBrain
+              ? `${failedBrain.modelLabel} a atteint sa limite de quota (429). Aucun basculement automatique n'a été effectué — souhaitez-vous approuver le passage à ${suggestedBrain.modelLabel} ?`
+              : `${failedBrain.modelLabel} a atteint sa limite de quota (429). Aucun basculement automatique n'a été effectué.`
+            : suggestedBrain
+              ? `وصل العقل المختار (${failedBrain.modelLabel}) إلى حد الاستخدام (429). لم يتم التبديل تلقائياً — هل توافق على التبديل إلى ${suggestedBrain.modelLabel}؟`
+              : `وصل العقل المختار (${failedBrain.modelLabel}) إلى حد الاستخدام (429). لم يتم التبديل تلقائياً.`,
+        failedBrain,
+        suggestedBrain,
         missingKeys: status.missingKeys,
       });
       return;
     }
 
     const mapped = extractErrorMessage(lastError, lang);
+    const rawMsg = lastError instanceof Error ? lastError.message : String(lastError || "");
+    const timedOut = /timed out|Time budget exceeded|AbortError/i.test(rawMsg);
+    const errorMsg = timedOut
+      ? lang === "fr"
+        ? suggestedBrain
+          ? `${failedBrain.modelLabel} n'a pas répondu dans le délai imparti. Aucun changement automatique n'a été effectué — approuvez-vous le passage à ${suggestedBrain.modelLabel} ?`
+          : `${failedBrain.modelLabel} n'a pas répondu dans le délai imparti. Aucun changement automatique n'a été effectué.`
+        : suggestedBrain
+          ? `تعذّر ردّ العقل المختار (${failedBrain.modelLabel}) ضمن المهلة المحددة. لم يتم التبديل تلقائياً — هل توافق على التبديل إلى ${suggestedBrain.modelLabel}؟`
+          : `تعذّر ردّ العقل المختار (${failedBrain.modelLabel}) ضمن المهلة المحددة. لم يتم التبديل تلقائياً.`
+      : suggestedBrain
+        ? lang === "fr"
+          ? `${mapped.message} (${failedBrain.modelLabel}). Aucun basculement automatique — approuvez-vous le passage à ${suggestedBrain.modelLabel} ?`
+          : `${mapped.message} (${failedBrain.modelLabel}). لم يتم التبديل تلقائياً — هل توافق على التبديل إلى ${suggestedBrain.modelLabel}؟`
+        : mapped.message;
+
     res.status(mapped.status).json({
-      error: mapped.message,
+      code: "BRAIN_FAILED",
+      error: errorMsg,
+      failedBrain,
+      suggestedBrain,
       missingKeys: status.missingKeys,
     });
   });

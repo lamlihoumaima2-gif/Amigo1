@@ -30,6 +30,7 @@ import type {
   AppCopy,
   AppLang,
   BrainPreference,
+  BrainSwitchSuggestion,
   ChatMessage,
   ExecutedAction,
 } from "../types";
@@ -59,6 +60,10 @@ interface ChatViewProps {
   onToggleWebSearch: () => void;
   onInputChange: (val: string) => void;
   onSend: (overrideText?: string, attachments?: PreparedAttachment[]) => void;
+  onApproveBrainSwitch: (
+    errorMsgId: string,
+    target: BrainSwitchSuggestion
+  ) => void;
   onClearChat: () => void;
   onOpenAction: (action: ExecutedAction) => void;
 }
@@ -93,6 +98,7 @@ export function ChatView({
   onToggleWebSearch,
   onInputChange,
   onSend,
+  onApproveBrainSwitch,
   onClearChat,
   onOpenAction,
 }: ChatViewProps) {
@@ -402,19 +408,14 @@ export function ChatView({
               <span className="truncate text-[11px] sm:text-xs font-semibold">
                 {activeBrain
                   ? activeBrain.modelLabel
-                  : lang === "fr"
-                    ? "Cerveaux IA"
-                    : "العقول السريعة"}
+                  : brainPreference.model
+                    ? brainPreference.model
+                    : lang === "fr"
+                      ? "Cerveaux IA"
+                      : "العقول السريعة"}
               </span>
               <span className="hidden sm:inline text-[10px] opacity-80 shrink-0">
-                ·{" "}
-                {brainPreference.mode === "manual"
-                  ? lang === "fr"
-                    ? "Manuel"
-                    : "يدوي"
-                  : lang === "fr"
-                    ? "Auto"
-                    : "تلقائي"}
+                · {lang === "fr" ? "Manuel" : "يدوي"}
               </span>
               {typeof configuredKeysCount === "number" &&
                 typeof totalKeysCount === "number" && (
@@ -712,6 +713,42 @@ export function ChatView({
                       </div>
                     </div>
                   )}
+                  {msg.isError &&
+                    !msg.switchResolved &&
+                    (msg.suggestedBrain || msg.failedBrain) && (
+                      <div className="pt-2 border-t border-red-200/80 flex flex-wrap items-center gap-2">
+                        {msg.suggestedBrain && (
+                          <button
+                            type="button"
+                            disabled={loading}
+                            onClick={() =>
+                              onApproveBrainSwitch(msg.id, msg.suggestedBrain!)
+                            }
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white text-xs font-semibold transition-colors min-h-[38px]"
+                          >
+                            <Check className="w-3.5 h-3.5 shrink-0" />
+                            <span>
+                              {lang === "fr"
+                                ? `Approuver le passage à ${msg.suggestedBrain.modelLabel} et réessayer`
+                                : `الموافقة والتبديل إلى ${msg.suggestedBrain.modelLabel} وإعادة الإرسال`}
+                            </span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={onOpenBrainPicker}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-red-100/60 border border-red-300 text-red-800 text-xs font-medium transition-colors min-h-[38px]"
+                        >
+                          <Cpu className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            {lang === "fr"
+                              ? "Choisir un autre cerveau"
+                              : "اختيار عقل آخر يدوياً"}
+                          </span>
+                        </button>
+                      </div>
+                    )}
                 </div>
               </div>
             );
@@ -902,6 +939,20 @@ export function ChatView({
             >
               <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
               <span>{copy.chatParamsBtn}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleWebSearch}
+              aria-pressed={useWebSearch}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-xl border transition-colors min-h-[38px] ${
+                useWebSearch
+                  ? "bg-blue-50 border-blue-500 text-blue-800 shadow-sm"
+                  : "bg-slate-100 border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-200"
+              }`}
+            >
+              <Globe className={`w-3.5 h-3.5 ${useWebSearch ? "text-blue-700" : ""}`} />
+              <span>{copy.webSearchBtn}</span>
             </button>
 
             <button

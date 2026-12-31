@@ -276,7 +276,14 @@ export interface ChatMessageAttachment {
   textPreview?: string;
 }
 
-export type BrainSelectionMode = "auto" | "manual";
+export type BrainSelectionMode = "manual";
+
+export interface BrainSwitchSuggestion {
+  provider: "Gemini" | "Groq";
+  model: string;
+  modelLabel: string;
+  accountLabel: string;
+}
 
 export interface AvailableBrainOption {
   id: string;
@@ -312,6 +319,9 @@ export interface ChatMessage {
   maskedKey?: string | null;
   routingMode?: BrainSelectionMode;
   isError?: boolean;
+  failedBrain?: BrainSwitchSuggestion;
+  suggestedBrain?: BrainSwitchSuggestion;
+  switchResolved?: boolean;
 }
 
 export interface EnvVarStatusItem {

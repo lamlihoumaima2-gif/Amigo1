@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { User as FirebaseUser } from "firebase/auth";
 import {
   Bot,
@@ -48,6 +48,7 @@ import {
   type AppLiveContext,
   type AppTab,
   type BrainPreference,
+  type BrainSwitchSuggestion,
   type ChatMessage,
   type ConnectedLink,
   type ConnectedLinkKind,
@@ -140,17 +141,29 @@ export default function App() {
   const [keysStatusLoading, setKeysStatusLoading] = useState(false);
   const [activeBrain, setActiveBrain] = useState<ActiveBrainState | null>(null);
   const [brainPreference, setBrainPreference] = useState<BrainPreference>(() => {
-    const saved = readStorage<BrainPreference>("amigo_brain_preference", {
-      mode: "auto",
-    });
-    return saved?.mode === "manual" && saved.model
+    const saved = readStorage<Partial<BrainPreference> & { mode?: string }>(
+      "amigo_brain_preference",
+      {
+        mode: "manual",
+        provider: "Gemini",
+        model: "gemini-3.5-flash-lite",
+      }
+    );
+    return saved?.model
       ? {
           mode: "manual",
           provider: saved.provider === "Groq" ? "Groq" : "Gemini",
           model: saved.model,
         }
-      : { mode: "auto" };
+      : {
+          mode: "manual",
+          provider: "Gemini",
+          model: "gemini-3.5-flash-lite",
+        };
   });
+  const failedRetriesRef = useRef<
+    Record<string, { text: string; attachments?: PreparedAttachment[] }>
+  >({});
   const [profileSavedNotice, setProfileSavedNotice] = useState(false);
 
   const [agreementRules, setAgreementRules] = useState<AgreementRule[]>(() =>
@@ -287,12 +300,17 @@ export default function App() {
 
   const handleChangeBrainPreference = useCallback(
     (next: BrainPreference) => {
-      setBrainPreference(next);
-      if (next.mode === "manual" && next.model) {
+      const normalized: BrainPreference = {
+        mode: "manual",
+        provider: next.provider === "Groq" ? "Groq" : "Gemini",
+        model: next.model || "gemini-3.5-flash-lite",
+      };
+      setBrainPreference(normalized);
+      if (normalized.model) {
         const matched = keysStatus?.availableBrains?.find(
           (b) =>
-            b.model === next.model &&
-            (!next.provider || b.provider === next.provider)
+            b.model === normalized.model &&
+            (!normalized.provider || b.provider === normalized.provider)
         );
         if (matched) {
           setActiveBrain({
@@ -304,11 +322,6 @@ export default function App() {
             routingMode: "manual",
           });
         }
-      } else if (next.mode === "auto" && keysStatus?.activeDefault) {
-        setActiveBrain({
-          ...keysStatus.activeDefault,
-          routingMode: "auto",
-        });
       }
     },
     [keysStatus]
@@ -321,8 +334,8 @@ export default function App() {
       if (next) {
         setKeysStatus(next);
         setActiveBrain((curr) => {
-          if (curr) return curr;
-          if (brainPreference.mode === "manual" && brainPreference.model) {
+          if (curr) return { ...curr, routingMode: "manual" };
+          if (brainPreference.model) {
             const matched = next.availableBrains?.find(
               (b) => b.available && b.model === brainPreference.model
             );
@@ -337,7 +350,9 @@ export default function App() {
               };
             }
           }
-          return next.activeDefault ?? null;
+          return next.activeDefault
+            ? { ...next.activeDefault, routingMode: "manual" }
+            : null;
         });
       }
     } finally {
@@ -1051,11 +1066,17 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
 
   const handleSend = async (
     overrideText?: string,
-    attachments?: PreparedAttachment[]
+    attachments?: PreparedAttachment[],
+    overrideBrainPreference?: BrainPreference
   ) => {
     const userText = (overrideText ?? input).trim();
     const hasAttachments = Boolean(attachments && attachments.length > 0);
     if ((!userText && !hasAttachments) || loading) return;
+
+    const effectiveBrainPreference = overrideBrainPreference ?? brainPreference;
+    const requiresMediaSupport = Boolean(
+      attachments?.some((a) => Boolean(a.payload.base64Data))
+    );
 
     if (!overrideText) {
       setInput("");
@@ -1082,6 +1103,22 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
           }
         : { sender: m.sender, text: m.text }
     );
+
+    const computeClientFallbackSuggestion = (): BrainSwitchSuggestion | undefined => {
+      const candidate = keysStatus?.availableBrains?.find(
+        (b) =>
+          b.available &&
+          b.model !== effectiveBrainPreference.model &&
+          (!requiresMediaSupport || b.supportsMedia)
+      );
+      if (!candidate) return undefined;
+      return {
+        provider: candidate.provider,
+        model: candidate.model,
+        modelLabel: candidate.modelLabel,
+        accountLabel: candidate.accountLabel,
+      };
+    };
 
     try {
       const result = await askAmigoAgent(
@@ -1129,7 +1166,7 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
         useWebSearch,
         buildUserProfileContext(),
         connectedLinks,
-        brainPreference,
+        effectiveBrainPreference,
         buildAppLiveContext()
       );
 
@@ -1140,7 +1177,7 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
           modelLabel: result.modelLabel || result.provider,
           accountLabel: result.accountLabel || result.provider,
           maskedKey: result.maskedKey ?? null,
-          routingMode: result.routingMode,
+          routingMode: "manual",
         });
       }
 
@@ -1160,8 +1197,20 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
         );
       }
 
+      const errorId = `a-${Date.now()}`;
+      const suggestedBrain = result.isError
+        ? result.suggestedBrain ?? computeClientFallbackSuggestion()
+        : undefined;
+
+      if (result.isError) {
+        failedRetriesRef.current[errorId] = {
+          text: userText,
+          attachments,
+        };
+      }
+
       const aiMsg: ChatMessage = {
-        id: `a-${Date.now()}`,
+        id: errorId,
         sender: "ai",
         text: result.reply,
         timestamp: formatTime(),
@@ -1172,25 +1221,68 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
         modelLabel: result.modelLabel,
         accountLabel: result.accountLabel,
         maskedKey: result.maskedKey,
-        routingMode: result.routingMode,
+        routingMode: "manual",
         isError: result.isError,
+        ...(result.failedBrain ? { failedBrain: result.failedBrain } : {}),
+        ...(suggestedBrain ? { suggestedBrain } : {}),
       };
 
       setMessages((prev) => [...prev, aiMsg]);
     } catch {
+      const errorId = `a-${Date.now()}`;
+      failedRetriesRef.current[errorId] = {
+        text: userText,
+        attachments,
+      };
+      const fallbackSuggestion = computeClientFallbackSuggestion();
       const fallbackMsg: ChatMessage = {
-        id: `a-${Date.now()}`,
+        id: errorId,
         sender: "ai",
         text:
           lang === "fr"
-            ? "Une erreur inattendue est survenue. Veuillez réessayer."
-            : "حدث خطأ غير متوقع أثناء إرسال الرسالة. يرجى المحاولة مرة أخرى.",
+            ? "Une erreur inattendue est survenue. Aucun changement de cerveau automatique n'a été effectué."
+            : "حدث خطأ غير متوقع أثناء إرسال الرسالة. لم يتم التبديل بين العقول تلقائياً.",
         timestamp: formatTime(),
+        routingMode: "manual",
         isError: true,
+        ...(fallbackSuggestion ? { suggestedBrain: fallbackSuggestion } : {}),
       };
       setMessages((prev) => [...prev, fallbackMsg]);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleApproveBrainSwitch = (
+    errorMsgId: string,
+    target: BrainSwitchSuggestion
+  ) => {
+    if (loading) return;
+    const approvedPref: BrainPreference = {
+      mode: "manual",
+      provider: target.provider,
+      model: target.model,
+    };
+    handleChangeBrainPreference(approvedPref);
+
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === errorMsgId ? { ...m, switchResolved: true } : m
+      )
+    );
+
+    const savedRetry = failedRetriesRef.current[errorMsgId];
+    if (savedRetry) {
+      delete failedRetriesRef.current[errorMsgId];
+      void handleSend(savedRetry.text, savedRetry.attachments, approvedPref);
+      return;
+    }
+
+    const idx = messages.findIndex((m) => m.id === errorMsgId);
+    const slice = idx > 0 ? messages.slice(0, idx) : messages;
+    const lastUser = [...slice].reverse().find((m) => m.sender === "user");
+    if (lastUser?.text?.trim()) {
+      void handleSend(lastUser.text, undefined, approvedPref);
     }
   };
 
@@ -1475,6 +1567,7 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
               onToggleWebSearch={() => setUseWebSearch((prev) => !prev)}
               onInputChange={setInput}
               onSend={handleSend}
+              onApproveBrainSwitch={handleApproveBrainSwitch}
               onClearChat={handleClearChat}
               onOpenAction={handleOpenAction}
             />

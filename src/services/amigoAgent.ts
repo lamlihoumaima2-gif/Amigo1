@@ -6,6 +6,7 @@ import type {
   AppTab,
   BrainPreference,
   BrainSelectionMode,
+  BrainSwitchSuggestion,
   ChatAttachmentPayload,
   ConnectedLink,
   ConnectedLinkKind,
@@ -65,6 +66,9 @@ export interface AgentResult {
   modelUsed?: string;
   routingMode?: BrainSelectionMode;
   isError?: boolean;
+  code?: string;
+  failedBrain?: BrainSwitchSuggestion;
+  suggestedBrain?: BrainSwitchSuggestion;
 }
 
 export async function fetchSystemKeysStatus(): Promise<SystemKeysStatus | null> {
@@ -162,6 +166,9 @@ export async function askAmigoAgent(
       modelUsed?: string;
       routingMode?: BrainSelectionMode;
       error?: string;
+      code?: string;
+      failedBrain?: BrainSwitchSuggestion;
+      suggestedBrain?: BrainSwitchSuggestion;
     };
 
     const missingKeys = Array.isArray(data.missingKeys)
@@ -181,7 +188,11 @@ export async function askAmigoAgent(
         actions: [],
         sources: [],
         missingKeys,
+        routingMode: "manual",
         isError: true,
+        code: typeof data.code === "string" ? data.code : undefined,
+        failedBrain: data.failedBrain,
+        suggestedBrain: data.suggestedBrain,
       };
     }
 
@@ -277,7 +288,7 @@ export async function askAmigoAgent(
       missingKeys,
       modelProvider: provider,
       modelUsed: model,
-      routingMode: data.routingMode === "manual" ? "manual" : "auto",
+      routingMode: "manual",
     };
   } catch (err) {
     const isAbort =

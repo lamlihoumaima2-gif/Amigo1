@@ -1,4 +1,4 @@
-import { Check, Cpu, RefreshCw, Settings, Sparkles, SlidersHorizontal, X } from "lucide-react";
+import { Check, Cpu, RefreshCw, Settings, X } from "lucide-react";
 import type {
   ActiveBrainState,
   AppLang,
@@ -149,8 +149,8 @@ export function BrainPickerModal({
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
                 {isFr
-                  ? "Laissez AMIGO1 choisir automatiquement ou sélectionnez un cerveau manuellement"
-                  : "اترك AMIGO1 يختار الأنسب تلقائياً أو اختر العقل يدوياً"}
+                  ? "Sélection manuelle uniquement — aucun changement sans votre accord"
+                  : "اختيار يدوي بالكامل — لا يتم التبديل بين العقول إلا بعد موافقتك"}
               </p>
             </div>
           </div>
@@ -192,65 +192,20 @@ export function BrainPickerModal({
               <p className="text-[11px] text-slate-500 mt-0.5 truncate">
                 {displayedBrain.accountLabel}
                 {" · "}
-                {preference.mode === "manual"
-                  ? isFr
-                    ? "Choix manuel"
-                    : "اختيار يدوي"
-                  : isFr
-                    ? "Sélection auto par AMIGO1"
-                    : "اختيار تلقائي بواسطة AMIGO1"}
+                {isFr ? "Choix manuel" : "اختيار يدوي"}
               </p>
             )}
           </div>
         </div>
 
-        {/* Auto vs Manual Segmented Control */}
-        <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl">
-          <button
-            type="button"
-            onClick={() => onChangePreference({ mode: "auto" })}
-            className={`inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-semibold rounded-lg transition-colors min-h-[42px] ${
-              preference.mode === "auto"
-                ? "bg-blue-700 text-white shadow-sm"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            <Sparkles className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">
-              {isFr ? "Auto (AMIGO1 choisit)" : "تلقائي (أميجو يختار الأنسب)"}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const fallbackTarget =
-                brains.find((b) => b.available) ?? brains[0];
-              onChangePreference({
-                mode: "manual",
-                provider: preference.provider ?? fallbackTarget.provider,
-                model: preference.model ?? fallbackTarget.model,
-              });
-            }}
-            className={`inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-semibold rounded-lg transition-colors min-h-[42px] ${
-              preference.mode === "manual"
-                ? "bg-blue-700 text-white shadow-sm"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">
-              {isFr ? "Choix manuel" : "اختيار يدوي"}
-            </span>
-          </button>
-        </div>
-
-        {/* Available Fast Brains List */}
-        <div className="divide-y divide-slate-100 border-t border-slate-100">
+        {/* Available Fast Brains List (Manual Only) */}
+        <div className="divide-y divide-slate-100 border-t border-slate-100 pt-1">
           {brains.map((brain) => {
+            const activeModel = preference.model ?? displayedBrain?.model;
+            const activeProvider = preference.provider ?? displayedBrain?.provider;
             const isManualSelected =
-              preference.mode === "manual" &&
-              preference.model === brain.model &&
-              (!preference.provider || preference.provider === brain.provider);
+              activeModel === brain.model &&
+              (!activeProvider || activeProvider === brain.provider);
             const isCurrentlyRunning =
               displayedBrain?.model === brain.model &&
               displayedBrain?.provider === brain.provider;
