@@ -1,9 +1,11 @@
 import "dotenv/config";
+import { createServer as createHttpServer } from "http";
 import express from "express";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, LiveServerMessage, Modality } from "@google/genai";
+import { WebSocketServer, type WebSocket } from "ws";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -15,6 +17,23 @@ const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
   httpOptions: { headers: { "User-Agent": "aistudio-build" } },
 });
+
+// Live API (BidiGenerateContent) and TTS require v1beta
+const liveAi = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  apiVersion: "v1beta",
+  httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+});
+
+const audioAi = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  apiVersion: "v1beta",
+  httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+});
+
+const VIDEO_VISION_MODEL = "gemini-3.1-flash-lite";
+const TTS_MODEL = "gemini-3.8-flash-lite-tts";
+const LIVE_VIDEO_MODEL = "gemini-4-live";
 
 const CHAT_MODEL = "gemini-3.5-flash-lite";
 const CODING_MODEL = "gemini-3.5-flash-lite";
@@ -4299,6 +4318,297 @@ async function createServer() {
     }
   });
 
+  type VideoFocusMode = "auto" | "face" | "decision";
+
+  function buildVideoCallInstruction(params: {
+    lang: Lang;
+    focusMode: VideoFocusMode;
+    userName?: string;
+    contextSummary?: string;
+    agreementRules?: Array<{ title?: string; rule?: string; enabled?: boolean }>;
+  }): string {
+    const activeRules = (params.agreementRules ?? [])
+      .filter((r) => r && r.enabled !== false && r.rule)
+      .slice(0, 6)
+      .map((r) => `- ${sanitizeString(r.title, 60) || "Rule"}: ${sanitizeString(r.rule, 220)}`)
+      .join("\n");
+
+    const focusNote =
+      params.focusMode === "face"
+        ? params.lang === "fr"
+          ? "Priorité : observe attentivement le visage, les expressions et la présence du client à la caméra (sans deviner son identité légale ni inventer de détails s'il est hors cadre), puis accueille-le chaleureusement et adapte ton aide."
+          : "الأولوية الآن: راقب وجه الزبون وتعابيره وحضوره أمام الكاميرا بدقة (دون اختلاق تفاصيل غير ظاهرة إذا كان خارج الإطار أو الإضاءة ضعيفة)، رحّب به بدفء وقدّم المساعدة المناسبة لحالته."
+        : params.focusMode === "decision"
+          ? params.lang === "fr"
+            ? "Priorité : examine attentivement l'objet, le produit, l'écran ou le problème montré à la caméra, compare les options visibles et aide le client à choisir LA meilleure solution concrète étape par étape."
+            : "الأولوية الآن: افحص بدقة ما يعرضه الزبون أمام الكاميرا (منتج، خيارات، مستند، جهاز أو مشكلة)، قارن الخيارات الظاهرة بوضوح وساعده في اختيار أحسن حل عملي خطوة بخطوة."
+          : params.lang === "fr"
+            ? "Tu es en appel vidéo en direct (style WhatsApp) avec le client : tu vois sa caméra (visage et/ou ce qu'il te montre) et tu l'écoutes. Réponds de façon humaine, chaleureuse, naturelle et concise (2 à 4 phrases courtes), décris uniquement ce que tu vois réellement, et propose toujours la meilleure solution pratique."
+            : "أنت الآن في اتصال مرئي مباشر (مثل مكالمة فيديو على واتساب) مع الزبون: ترى الكاميرا الخاصة به (وجهه وتفاعله أو ما يعرضه لك بالكاميرا) وتسمعه مباشرة. تحدّث معه بأسلوب إنساني دافئ وطبيعي ومختصر (2 إلى 4 جمل واضحة)، صِف بدقة فقط ما تراه فعلاً أمام الكاميرا، وساعده في اختيار أحسن حل عملي فوراً.";
+
+    return [
+      params.lang === "fr"
+        ? "Tu es AMIGO1 en appel vidéo en direct. Réponds uniquement en français naturel."
+        : "أنت AMIGO1 في مكالمة فيديو مباشرة. تحدّث باللغة العربية الطبيعية والواضحة فقط.",
+      focusNote,
+      params.userName ? `Client / صاحب الحساب: ${sanitizeString(params.userName, 80)}` : "",
+      activeRules ? `Active user rules:\n${activeRules}` : "",
+      params.contextSummary ? `User context:\n${sanitizeString(params.contextSummary, 600)}` : "",
+      params.lang === "fr"
+        ? "Ne mentionne jamais d'outils internes ni de détails techniques. Sois rassurant, vif et utile."
+        : "لا تذكر أي أسماء أدوات داخلية أو تفاصيل تقنية. كن ودوداً وسريع البديهة ومفيداً.",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
+
+  // Video-Call turn endpoint (fast vision + audio + solution recommendations — works everywhere including Vercel)
+  app.post("/api/amigo/video-turn", async (req, res) => {
+    const lang: Lang = req.body?.lang === "fr" ? "fr" : "ar";
+    if (!process.env.GEMINI_API_KEY?.trim()) {
+      res.status(503).json({
+        error:
+          lang === "fr"
+            ? "GEMINI_API_KEY n'est pas configurée."
+            : "مفتاح GEMINI_API_KEY غير مُعدّ حالياً.",
+      });
+      return;
+    }
+
+    const focusMode: VideoFocusMode =
+      req.body?.focusMode === "face" || req.body?.focusMode === "decision"
+        ? req.body.focusMode
+        : "auto";
+    const transcript = sanitizeString(req.body?.transcript, 1500);
+    const frameBase64 = typeof req.body?.frameBase64 === "string" ? req.body.frameBase64.trim() : "";
+    const frameMimeType =
+      typeof req.body?.frameMimeType === "string" &&
+      /^image\/(jpeg|jpg|png|webp)$/i.test(req.body.frameMimeType)
+        ? req.body.frameMimeType
+        : "image/jpeg";
+    const audioBase64 = typeof req.body?.audioBase64 === "string" ? req.body.audioBase64.trim() : "";
+    const audioMimeType =
+      typeof req.body?.audioMimeType === "string" && /^audio\//i.test(req.body.audioMimeType)
+        ? req.body.audioMimeType
+        : "audio/webm";
+    const userName = sanitizeString(req.body?.userName, 80);
+    const contextSummary = sanitizeString(req.body?.contextSummary, 600);
+    const agreementRules = Array.isArray(req.body?.agreementRules) ? req.body.agreementRules : [];
+    const rawHistory = Array.isArray(req.body?.history) ? req.body.history : [];
+
+    if (!frameBase64 && !transcript && !audioBase64) {
+      res.status(400).json({
+        error:
+          lang === "fr"
+            ? "Envoyez une image caméra, un message vocal ou du texte."
+            : "يرجى إرسال لقطة كاميرا أو صوت أو نص.",
+      });
+      return;
+    }
+
+    const requestedBrain = req.body?.brainPreference as BrainPreferenceInput | undefined;
+    const allowedVisionModels = new Set([
+      "gemini-3.1-flash-lite",
+      "gemini-3.5-flash-lite",
+      "gemini-flash-lite-latest",
+      "gemini-3.6-flash",
+    ]);
+    const model =
+      requestedBrain?.provider === "Gemini" &&
+      typeof requestedBrain.model === "string" &&
+      allowedVisionModels.has(requestedBrain.model)
+        ? requestedBrain.model
+        : VIDEO_VISION_MODEL;
+
+    try {
+      const historyLines = rawHistory
+        .slice(-6)
+        .map((item: unknown) => {
+          const obj = (item ?? {}) as Record<string, unknown>;
+          const who = obj.role === "ai" ? "AMIGO1" : "Client";
+          const txt = sanitizeString(obj.text, 300);
+          return txt ? `${who}: ${txt}` : "";
+        })
+        .filter(Boolean)
+        .join("\n");
+
+      const contentBlocks: Array<Record<string, unknown>> = [];
+      if (frameBase64 && frameBase64.length < 2_500_000) {
+        contentBlocks.push({
+          type: "image",
+          data: frameBase64,
+          mime_type: frameMimeType,
+        });
+      }
+      if (audioBase64 && audioBase64.length < 3_500_000) {
+        contentBlocks.push({
+          type: "audio",
+          data: audioBase64,
+          mime_type: audioMimeType,
+        });
+      }
+
+      const promptParts = [
+        historyLines ? `Recent call dialogue:\n${historyLines}` : "",
+        transcript
+          ? `Customer said: "${transcript}"`
+          : audioBase64
+            ? "Listen to the customer's attached voice audio while looking at the live camera frame."
+            : lang === "fr"
+              ? "Observe ce que montre la caméra maintenant (visage du client ou objet devant lui) et réponds naturellement comme dans un appel vidéo WhatsApp pour l'aider à choisir la meilleure solution."
+              : "انظر إلى لقطة الكاميرا الآن (وجه الزبون أو الشيء الذي يعرضه أمام الكاميرا) وأجب بشكل طبيعي كمحادثة فيديو على واتساب لمساعدته في اختيار أحسن حل.",
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+
+      contentBlocks.push({
+        type: "text",
+        text: promptParts,
+      });
+
+      const sysInstruction =
+        buildVideoCallInstruction({
+          lang,
+          focusMode,
+          userName,
+          contextSummary,
+          agreementRules,
+        }) +
+        "\n" +
+        (lang === "fr"
+          ? "Retourne un objet JSON strict avec : reply (réponse parlée naturelle 2-3 phrases), visualObservation (1 phrase courte décrivant ce qui est vu à la caméra), bestChoiceTitle (titre court du meilleur choix si applicable), recommendations (liste de 0 à 3 conseils/choix courts), userTranscript (transcription si audio envoyé)."
+          : "أرجع كائن JSON دقيق يحتوي على: reply (رد صوتي طبيعي وودود في 2-3 جمل)، visualObservation (جملة قصيرة تصف ما تراه الكاميرا بدقة)، bestChoiceTitle (عنوان أقوى حل مقترح إن وجد)، recommendations (قائمة من 0 إلى 3 خيارات أو خطوات عملية قصيرة)، userTranscript (تفريغ كلام الزبون إن أُرسل صوت).");
+
+      const interaction = await withTimeout(
+        ai.interactions.create({
+          model,
+          input: contentBlocks as unknown as string,
+          system_instruction: sysInstruction,
+          store: false,
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: {
+              type: "object",
+              properties: {
+                reply: { type: "string" },
+                visualObservation: { type: "string" },
+                bestChoiceTitle: { type: "string" },
+                recommendations: {
+                  type: "array",
+                  items: { type: "string" },
+                },
+                userTranscript: { type: "string" },
+              },
+              required: ["reply", "visualObservation"],
+            },
+          },
+        }),
+        22000,
+        "VideoTurn"
+      );
+
+      const raw = interaction.output_text?.trim() || "{}";
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const reply =
+        sanitizeString(parsed.reply, 900) ||
+        (lang === "fr"
+          ? "Je vous vois bien. Montrez-moi ce que vous voulez comparer et je vous aide tout de suite."
+          : "أراك بوضوح. قرّب من الكاميرا ما تريد أن نختاره معاً وسأساعدك فوراً.");
+      const visualObservation = sanitizeString(parsed.visualObservation, 240);
+      const bestChoiceTitle = sanitizeString(parsed.bestChoiceTitle, 120);
+      const recommendations = sanitizeStringArray(parsed.recommendations, 3, 180);
+      const userTranscript = sanitizeString(parsed.userTranscript, 400);
+
+      res.json({
+        reply,
+        visualObservation,
+        bestChoiceTitle,
+        recommendations,
+        userTranscript,
+        modelUsed: model,
+      });
+    } catch (err) {
+      const mapped = extractErrorMessage(err, lang);
+      console.error("AMIGO1 video-turn error:", err instanceof Error ? err.message : err);
+      res.status(mapped.status).json({ error: mapped.message });
+    }
+  });
+
+  // High-clarity Gemini TTS endpoint for Video Call spoken responses
+  app.post("/api/amigo/tts", async (req, res) => {
+    const lang: Lang = req.body?.lang === "fr" ? "fr" : "ar";
+    if (!process.env.GEMINI_API_KEY?.trim()) {
+      res.status(503).json({
+        error:
+          lang === "fr"
+            ? "GEMINI_API_KEY n'est pas configurée."
+            : "مفتاح GEMINI_API_KEY غير مُعدّ حالياً.",
+      });
+      return;
+    }
+
+    const text = sanitizeString(req.body?.text, 700);
+    if (!text) {
+      res.status(400).json({ error: "Missing text" });
+      return;
+    }
+
+    const allowedVoices = new Set(["Kore", "Zephyr", "Puck", "Charon", "Fenrir", "Aoede"]);
+    const voice =
+      typeof req.body?.voice === "string" && allowedVoices.has(req.body.voice)
+        ? req.body.voice
+        : "Kore";
+
+    try {
+      const interaction = await withTimeout(
+        audioAi.interactions.create({
+          model: TTS_MODEL,
+          input: [
+            {
+              type: "text",
+              text,
+              annotations: [
+                {
+                  type: "speech_metadata",
+                  style:
+                    lang === "fr"
+                      ? "Warm, natural, friendly video call assistant"
+                      : "دافئ وودود وطبيعي كمحادثة فيديو على واتساب",
+                },
+              ],
+            },
+          ],
+          response_format: { type: "audio" },
+          generation_config: {
+            speech_config: [
+              {
+                language: lang === "fr" ? "fr-FR" : "ar-EG",
+                voice,
+              },
+            ],
+          },
+          store: false,
+        }),
+        14000,
+        "VideoTTS"
+      );
+
+      const data = interaction.output_audio?.data;
+      if (!data) {
+        throw new Error("Empty audio returned by TTS model");
+      }
+      res.json({
+        audioBase64: data,
+        mimeType: "audio/wav",
+      });
+    } catch (err) {
+      const mapped = extractErrorMessage(err, lang);
+      console.error("AMIGO1 tts error:", err instanceof Error ? err.message : err);
+      res.status(mapped.status).json({ error: mapped.message });
+    }
+  });
+
   // Skill Planner endpoint (understanding + clarifying questions before building)
   app.post("/api/amigo/skill-plan", async (req, res) => {
     const lang: Lang = req.body?.lang === "fr" ? "fr" : "ar";
@@ -4775,7 +5085,227 @@ async function createServer() {
     }
   }
 
-  app.listen(PORT, "0.0.0.0", () => {
+  const httpServer = createHttpServer(app);
+  const videoWss = new WebSocketServer({ noServer: true });
+
+  httpServer.on("upgrade", (req, socket, head) => {
+    try {
+      const pathname = new URL(req.url || "/", "http://localhost").pathname;
+      if (pathname === "/api/amigo/live-video") {
+        videoWss.handleUpgrade(req, socket, head, (clientWs) => {
+          videoWss.emit("connection", clientWs, req);
+        });
+      }
+      // Leave other upgrade paths (if any) untouched
+    } catch {
+      socket.destroy();
+    }
+  });
+
+  videoWss.on("connection", (clientWs: WebSocket) => {
+    let liveSession: Awaited<ReturnType<typeof liveAi.live.connect>> | null = null;
+    let isClosing = false;
+    let lastFrameAt = 0;
+
+    const safeSend = (payload: Record<string, unknown>) => {
+      if (clientWs.readyState === clientWs.OPEN) {
+        try {
+          clientWs.send(JSON.stringify(payload));
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    const closeAll = () => {
+      if (isClosing) return;
+      isClosing = true;
+      if (liveSession) {
+        try {
+          liveSession.close();
+        } catch {
+          // ignore
+        }
+        liveSession = null;
+      }
+      if (clientWs.readyState === clientWs.OPEN) {
+        try {
+          clientWs.close();
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    clientWs.on("message", async (rawData) => {
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(rawData.toString()) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+
+      const type = typeof msg.type === "string" ? msg.type : "";
+
+      if (type === "start") {
+        if (liveSession) return;
+        if (!process.env.GEMINI_API_KEY?.trim()) {
+          safeSend({ type: "error", message: "GEMINI_API_KEY missing" });
+          closeAll();
+          return;
+        }
+        const lang: Lang = msg.lang === "fr" ? "fr" : "ar";
+        const focusMode =
+          msg.focusMode === "face" || msg.focusMode === "decision" ? msg.focusMode : "auto";
+        const userName = sanitizeString(msg.userName, 80);
+        const contextSummary = sanitizeString(msg.contextSummary, 600);
+        const agreementRules = Array.isArray(msg.agreementRules)
+          ? (msg.agreementRules as Array<{ title?: string; rule?: string; enabled?: boolean }>)
+          : [];
+
+        const systemInstruction = buildVideoCallInstruction({
+          lang,
+          focusMode,
+          userName,
+          contextSummary,
+          agreementRules,
+        });
+
+        try {
+          liveSession = await withTimeout(
+            liveAi.live.connect({
+              model: LIVE_VIDEO_MODEL,
+              config: {
+                responseModalities: [Modality.AUDIO],
+                inputAudioTranscription: {},
+                outputAudioTranscription: {},
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: { voiceName: "Zephyr" },
+                  },
+                },
+                systemInstruction,
+              },
+              callbacks: {
+                onmessage: (message: LiveServerMessage) => {
+                  const content = message.serverContent;
+                  if (content?.interrupted) {
+                    safeSend({ type: "interrupted" });
+                  }
+                  if (content?.inputTranscription?.text) {
+                    safeSend({
+                      type: "inputTranscript",
+                      text: content.inputTranscription.text,
+                    });
+                  }
+                  if (content?.outputTranscription?.text) {
+                    safeSend({
+                      type: "outputTranscript",
+                      text: content.outputTranscription.text,
+                    });
+                  }
+                  for (const part of content?.modelTurn?.parts ?? []) {
+                    if (part.inlineData?.data) {
+                      safeSend({
+                        type: "audio",
+                        data: part.inlineData.data,
+                      });
+                    }
+                  }
+                  if (content?.turnComplete) {
+                    safeSend({ type: "turnComplete" });
+                  }
+                },
+                onerror: (err) => {
+                  safeSend({
+                    type: "error",
+                    message: err?.message || "Live session error",
+                  });
+                },
+                onclose: () => {
+                  safeSend({ type: "session_closed" });
+                },
+              },
+            }),
+            9000,
+            "GeminiLiveConnect"
+          );
+
+          if (isClosing) {
+            liveSession.close();
+            liveSession = null;
+            return;
+          }
+
+          safeSend({ type: "ready", model: LIVE_VIDEO_MODEL });
+          // Prompt AMIGO1 to greet the customer once camera connects
+          liveSession.sendRealtimeInput({
+            text:
+              lang === "fr"
+                ? "L'appel vidéo vient de démarrer. Salue brièvement le client et dis-lui que tu es prêt à voir sa caméra et à l'aider à choisir la meilleure solution."
+                : "بدأ الاتصال المرئي الآن. رحّب بالزبون باختصار ودفء وأخبره أنك مستعد لرؤية كاميرته ومساعدته في اختيار أحسن حل.",
+          });
+        } catch (err) {
+          console.error("Live API connect error:", err instanceof Error ? err.message : err);
+          safeSend({
+            type: "error",
+            message: err instanceof Error ? err.message : "Failed to connect live video",
+          });
+          closeAll();
+        }
+        return;
+      }
+
+      if (type === "stop") {
+        closeAll();
+        return;
+      }
+
+      if (!liveSession) return;
+
+      if (type === "audio" && typeof msg.data === "string" && msg.data.length > 0 && msg.data.length < 200_000) {
+        try {
+          liveSession.sendRealtimeInput({
+            audio: { data: msg.data, mimeType: "audio/pcm;rate=16000" },
+          });
+        } catch {
+          // ignore transient stream error
+        }
+        return;
+      }
+
+      if (type === "video" && typeof msg.data === "string" && msg.data.length > 0 && msg.data.length < 1_500_000) {
+        const now = Date.now();
+        // Respect 1 FPS video frame rate guideline
+        if (now - lastFrameAt >= 850) {
+          lastFrameAt = now;
+          try {
+            liveSession.sendRealtimeInput({
+              video: { data: msg.data, mimeType: "image/jpeg" },
+            });
+          } catch {
+            // ignore
+          }
+        }
+        return;
+      }
+
+      if (type === "text" && typeof msg.text === "string" && msg.text.trim()) {
+        try {
+          liveSession.sendRealtimeInput({
+            text: sanitizeString(msg.text, 800),
+          });
+        } catch {
+          // ignore
+        }
+      }
+    });
+
+    clientWs.on("close", closeAll);
+    clientWs.on("error", closeAll);
+  });
+
+  httpServer.listen(PORT, "0.0.0.0", () => {
     console.log(`AMIGO1 server listening on http://localhost:${PORT}`);
   });
 }

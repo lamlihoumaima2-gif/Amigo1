@@ -403,3 +403,130 @@ export async function summarizeConversation(
     };
   }
 }
+
+export interface VideoTurnRequest {
+  lang: AppLang;
+  focusMode: "auto" | "face" | "decision";
+  frameBase64?: string;
+  frameMimeType?: string;
+  transcript?: string;
+  audioBase64?: string;
+  audioMimeType?: string;
+  userName?: string;
+  contextSummary?: string;
+  agreementRules?: AgreementRule[];
+  brainPreference?: BrainPreference;
+  history?: Array<{ role: "user" | "ai"; text: string }>;
+}
+
+export interface VideoTurnResult {
+  reply: string;
+  visualObservation: string;
+  bestChoiceTitle?: string;
+  recommendations: string[];
+  userTranscript?: string;
+  modelUsed?: string;
+  error?: string;
+}
+
+export async function sendVideoCallTurn(
+  req: VideoTurnRequest
+): Promise<VideoTurnResult> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 25000);
+  try {
+    const response = await fetch("/api/amigo/video-turn", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify({
+        lang: req.lang,
+        focusMode: req.focusMode,
+        ...(req.frameBase64 ? { frameBase64: req.frameBase64 } : {}),
+        ...(req.frameMimeType ? { frameMimeType: req.frameMimeType } : {}),
+        ...(req.transcript ? { transcript: req.transcript } : {}),
+        ...(req.audioBase64 ? { audioBase64: req.audioBase64 } : {}),
+        ...(req.audioMimeType ? { audioMimeType: req.audioMimeType } : {}),
+        ...(req.userName ? { userName: req.userName } : {}),
+        ...(req.contextSummary ? { contextSummary: req.contextSummary } : {}),
+        ...(req.agreementRules
+          ? {
+              agreementRules: req.agreementRules.map((r) => ({
+                title: r.title,
+                rule: r.rule,
+                enabled: r.enabled,
+              })),
+            }
+          : {}),
+        ...(req.brainPreference ? { brainPreference: req.brainPreference } : {}),
+        ...(req.history ? { history: req.history } : {}),
+      }),
+    });
+
+    const data = (await response.json().catch(() => ({}))) as Partial<VideoTurnResult> & {
+      error?: string;
+    };
+    if (!response.ok) {
+      return {
+        reply:
+          data.error ||
+          (req.lang === "fr"
+            ? "Impossible d'analyser la vidéo pour le moment."
+            : "تعذّر تحليل الفيديو حالياً."),
+        visualObservation: "",
+        recommendations: [],
+        error: data.error || `HTTP ${response.status}`,
+      };
+    }
+
+    return {
+      reply: data.reply || "",
+      visualObservation: data.visualObservation || "",
+      bestChoiceTitle: data.bestChoiceTitle || "",
+      recommendations: Array.isArray(data.recommendations)
+        ? data.recommendations
+        : [],
+      userTranscript: data.userTranscript || "",
+      modelUsed: data.modelUsed,
+    };
+  } catch {
+    return {
+      reply:
+        req.lang === "fr"
+          ? "Connexion instable. Veuillez réessayer."
+          : "الاتصال غير مستقر حالياً. حاول مرة أخرى.",
+      visualObservation: "",
+      recommendations: [],
+      error: "network",
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export async function fetchAmigoTtsAudio(
+  text: string,
+  lang: AppLang
+): Promise<string | null> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 14000);
+  try {
+    const response = await fetch("/api/amigo/tts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify({ text, lang, voice: "Kore" }),
+    });
+    if (!response.ok) return null;
+    const data = (await response.json().catch(() => ({}))) as {
+      audioBase64?: string;
+    };
+    return typeof data.audioBase64 === "string" && data.audioBase64.length > 0
+      ? data.audioBase64
+      : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}

@@ -415,6 +415,8 @@ export interface AppCopy {
   chatParamsBtn: string;
   screenConnectionBtn: string;
   screenConnectionActive: string;
+  videoCallBtn: string;
+  videoCallDesc: string;
   attachmentTooLarge: string;
   attachmentUnsupported: string;
   attachmentLimitReached: string;
@@ -532,6 +534,8 @@ export const COPY: Record<AppLang, AppCopy> = {
     chatParamsBtn: "براميتر المحادثة",
     screenConnectionBtn: "زر التواصل",
     screenConnectionActive: "متصل برؤية الشاشة",
+    videoCallBtn: "اتصال مرئي",
+    videoCallDesc: "مكالمة فيديو مباشرة مع AMIGO1",
     attachmentTooLarge: "حجم الملف كبير جداً (الحد الأقصى 2.8 ميجابايت للمرفق).",
     attachmentUnsupported: "نوع الملف غير مدعوم. يمكنك إرسال الصور، الصوت، PDF أو الملفات النصية.",
     attachmentLimitReached: "يمكن إرفاق 3 ملفات كحد أقصى في الرسالة الواحدة.",
@@ -653,6 +657,8 @@ export const COPY: Record<AppLang, AppCopy> = {
     chatParamsBtn: "Paramètres du chat",
     screenConnectionBtn: "Bouton de liaison",
     screenConnectionActive: "Vision d'écran active",
+    videoCallBtn: "Appel vidéo",
+    videoCallDesc: "Appel vidéo en direct avec AMIGO1",
     attachmentTooLarge: "Fichier trop volumineux (max 2,8 Mo par pièce jointe).",
     attachmentUnsupported: "Format non pris en charge (images, audio, PDF ou fichiers texte).",
     attachmentLimitReached: "Maximum 3 pièces jointes par message.",
@@ -726,3 +732,14 @@ export const COPY: Record<AppLang, AppCopy> = {
     linksInvalidUrl: "Veuillez saisir une URL valide commençant par https:// ou http://",
   },
 };
+
+export type VideoFocusMode = "auto" | "face" | "decision";
+
+export interface VideoCallSummaryPayload {
+  durationSeconds: number;
+  modeUsed: "live" | "turn";
+  lastObservation: string;
+  bestChoiceTitle: string;
+  recommendations: string[];
+  highlights: Array<{ role: "user" | "ai"; text: string }>;
+}

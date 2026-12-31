@@ -25,6 +25,7 @@ import { SettingsModal } from "./components/SettingsModal";
 import { SkillsView } from "./components/SkillsView";
 import { SmartGuardGate } from "./components/SmartGuardGate";
 import { SmartGuardHeaderControl } from "./components/SmartGuardHeaderControl";
+import { VideoCallModal } from "./components/VideoCallModal";
 import {
   createConnectedLinkInFirestore,
   deleteConnectedLinkInFirestore,
@@ -59,6 +60,7 @@ import {
   type SavedCommand,
   type SkillEntry,
   type SystemKeysStatus,
+  type VideoCallSummaryPayload,
 } from "./types";
 import {
   OPEN_PROFILE_EVENT,
@@ -202,6 +204,7 @@ export default function App() {
   );
   const [summarizingChat, setSummarizingChat] = useState(false);
   const [summaryError, setSummaryError] = useState<string | null>(null);
+  const [videoCallOpen, setVideoCallOpen] = useState(false);
 
   const copy = COPY[lang];
 
@@ -1570,6 +1573,7 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
               onApproveBrainSwitch={handleApproveBrainSwitch}
               onClearChat={handleClearChat}
               onOpenAction={handleOpenAction}
+              onOpenVideoCall={() => setVideoCallOpen(true)}
             />
           )}
 
@@ -1710,6 +1714,69 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
             window.setTimeout(() => setProfileSavedNotice(false), 2600);
           }}
           appName="AMIGO1"
+        />
+
+        <VideoCallModal
+          open={videoCallOpen}
+          lang={lang}
+          userName={accountProfile.fullName}
+          contextSummary={buildContextSummary()}
+          agreementRules={agreementRules}
+          brainPreference={brainPreference}
+          onClose={(summary?: VideoCallSummaryPayload) => {
+            setVideoCallOpen(false);
+            if (!summary) return;
+            const mins = Math.floor(summary.durationSeconds / 60);
+            const secs = summary.durationSeconds % 60;
+            const durText = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+            const parts: string[] = [
+              lang === "fr"
+                ? `Appel vidéo terminé (${durText})`
+                : `تم إنهاء الاتصال المرئي (${durText})`,
+            ];
+            if (summary.lastObservation) {
+              parts.push(
+                lang === "fr"
+                  ? `• Observation caméra : ${summary.lastObservation}`
+                  : `• ما رآه AMIGO1: ${summary.lastObservation}`
+              );
+            }
+            if (summary.bestChoiceTitle) {
+              parts.push(
+                lang === "fr"
+                  ? `• Meilleur choix : ${summary.bestChoiceTitle}`
+                  : `• أحسن حل مقترح: ${summary.bestChoiceTitle}`
+              );
+            }
+            if (summary.recommendations.length > 0) {
+              parts.push(
+                summary.recommendations.map((r) => `  - ${r}`).join("\n")
+              );
+            }
+            const lastAi = [...summary.highlights]
+              .reverse()
+              .find((h) => h.role === "ai");
+            if (lastAi && !summary.bestChoiceTitle) {
+              parts.push(
+                lang === "fr"
+                  ? `• Dernier conseil : ${lastAi.text}`
+                  : `• آخر نصيحة: ${lastAi.text}`
+              );
+            }
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: `vcall-${Date.now()}`,
+                sender: "ai",
+                text: parts.join("\n"),
+                timestamp: formatTime(),
+                modelLabel:
+                  summary.modeUsed === "live"
+                    ? "Gemini 4 Live"
+                    : "Gemini 3.1 Flash Lite",
+              },
+            ]);
+          }}
         />
       </div>
         </SmartGuardGate>
