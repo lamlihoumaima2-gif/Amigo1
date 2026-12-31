@@ -6,13 +6,13 @@ const CODING_MODEL = "gemini-3.5-flash-lite";
 
 function getGeminiTimeoutMs(model: string, hasBinaryMedia: boolean): number {
   if (
-    model === "gemini-4-hydrogen" ||
-    model === "gemini-helium" ||
-    model === "gemini-flash-latest"
+    model === "gemini-flash-latest" ||
+    model === "gemini-3.5-flash" ||
+    model === "gemini-3.6-flash"
   ) {
-    return 20000;
+    return 52000;
   }
-  return hasBinaryMedia ? 26000 : 16000;
+  return hasBinaryMedia ? 45000 : 38000;
 }
 
 type ProviderName = "Gemini" | "Groq";
@@ -98,25 +98,37 @@ function getAvailableBrains(): AvailableBrainItem[] {
   const hasGroq = Boolean(process.env.GROQ_API_KEY?.trim());
   return [
     {
-      id: "Gemini:gemini-3.5-flash-lite",
+      id: "Gemini:gemini-3.1-flash-lite",
       provider: "Gemini",
-      model: "gemini-3.5-flash-lite",
-      modelLabel: formatModelLabel("gemini-3.5-flash-lite"),
+      model: "gemini-3.1-flash-lite",
+      modelLabel: formatModelLabel("gemini-3.1-flash-lite"),
       accountLabel: getProviderAccountLabel("Gemini"),
-      speedTagAr: "الأسرع فعلياً (~0.5ث) · مثالي للمحادثة السريعة والأدوات",
-      speedTagFr: "Le plus rapide (~0,5s) · Chat rapide & outils",
+      speedTagAr: "فائق السرعة (~0.5ث فعلياً) · صور وصوت وأدوات وبحث",
+      speedTagFr: "Ultra rapide (~0,5s réel) · Média, outils & web",
       available: hasGemini,
       supportsMedia: true,
       supportsWebSearch: true,
     },
     {
-      id: "Gemini:gemini-4-hydrogen",
+      id: "Gemini:gemini-3.5-flash-lite",
       provider: "Gemini",
-      model: "gemini-4-hydrogen",
-      modelLabel: formatModelLabel("gemini-4-hydrogen"),
+      model: "gemini-3.5-flash-lite",
+      modelLabel: formatModelLabel("gemini-3.5-flash-lite"),
       accountLabel: getProviderAccountLabel("Gemini"),
-      speedTagAr: "أذكى للبرمجة والتحليل (Gemini 4 Hydrogen · ~11ث)",
-      speedTagFr: "Plus intelligent pour le code & l'analyse (~11s)",
+      speedTagAr: "خفيف ومتوازن (~4ث) · مستقر مع الأدوات والبرمجة",
+      speedTagFr: "Léger & équilibré (~4s) · Stable avec outils & code",
+      available: hasGemini,
+      supportsMedia: true,
+      supportsWebSearch: true,
+    },
+    {
+      id: "Gemini:gemini-3.6-flash",
+      provider: "Gemini",
+      model: "gemini-3.6-flash",
+      modelLabel: formatModelLabel("gemini-3.6-flash"),
+      accountLabel: getProviderAccountLabel("Gemini"),
+      speedTagAr: "جديد ومتوازن (~8ث) · برمجة وتنفيذ أدوات وصور",
+      speedTagFr: "Nouveau & équilibré (~8s) · Code, outils & média",
       available: hasGemini,
       supportsMedia: true,
       supportsWebSearch: true,
@@ -127,8 +139,32 @@ function getAvailableBrains(): AvailableBrainItem[] {
       model: "gemini-flash-lite-latest",
       modelLabel: formatModelLabel("gemini-flash-lite-latest"),
       accountLabel: getProviderAccountLabel("Gemini"),
-      speedTagAr: "احتياطي سريع (~5ث) · صور وصوت وأدوات وبحث",
-      speedTagFr: "Secours rapide (~5s) · Média, outils & web",
+      speedTagAr: "احتياطي سريع (~4ث) · صور وصوت وأدوات وبحث",
+      speedTagFr: "Secours rapide (~4s) · Média, outils & web",
+      available: hasGemini,
+      supportsMedia: true,
+      supportsWebSearch: true,
+    },
+    {
+      id: "Gemini:gemini-3-flash-preview",
+      provider: "Gemini",
+      model: "gemini-3-flash-preview",
+      modelLabel: formatModelLabel("gemini-3-flash-preview"),
+      accountLabel: getProviderAccountLabel("Gemini"),
+      speedTagAr: "ذكي للبرمجة (قد يبلغ حد الحصة 429 مؤقتاً على المفتاح المجاني)",
+      speedTagFr: "Code avancé (peut atteindre le quota 429 en offre gratuite)",
+      available: hasGemini,
+      supportsMedia: true,
+      supportsWebSearch: true,
+    },
+    {
+      id: "Gemini:gemini-3.5-flash",
+      provider: "Gemini",
+      model: "gemini-3.5-flash",
+      modelLabel: formatModelLabel("gemini-3.5-flash"),
+      accountLabel: getProviderAccountLabel("Gemini"),
+      speedTagAr: "تحليل عميق (مهلة ممتدة · قد يبطؤ مع أدوات الكود)",
+      speedTagFr: "Analyse approfondie (délai étendu · plus lent avec outils)",
       available: hasGemini,
       supportsMedia: true,
       supportsWebSearch: true,
@@ -139,44 +175,44 @@ function getAvailableBrains(): AvailableBrainItem[] {
       model: "gemini-flash-latest",
       modelLabel: formatModelLabel("gemini-flash-latest"),
       accountLabel: getProviderAccountLabel("Gemini"),
-      speedTagAr: "متوازن لكنه قد يتأخر أحياناً (مهلة 38ث)",
-      speedTagFr: "Équilibré mais parfois lent (délai 38s)",
+      speedTagAr: "متوازن (مهلة ممتدة · قد يواجه ضغطاً 503 أحياناً)",
+      speedTagFr: "Équilibré (délai étendu · parfois saturé 503)",
       available: hasGemini,
       supportsMedia: true,
       supportsWebSearch: true,
     },
     {
-      id: "Gemini:gemini-helium",
-      provider: "Gemini",
-      model: "gemini-helium",
-      modelLabel: formatModelLabel("gemini-helium"),
-      accountLabel: getProviderAccountLabel("Gemini"),
-      speedTagAr: "تحليل عميق ثقيل (قد يتأخر — مهلة 38ث)",
-      speedTagFr: "Raisonnement profond (parfois lent — délai 38s)",
-      available: hasGemini,
-      supportsMedia: true,
-      supportsWebSearch: true,
-    },
-    {
-      id: "Groq:llama-3.3-70b-versatile",
+      id: "Groq:openai/gpt-oss-120b",
       provider: "Groq",
-      model: "llama-3.3-70b-versatile",
-      modelLabel: formatModelLabel("llama-3.3-70b-versatile"),
+      model: "openai/gpt-oss-120b",
+      modelLabel: formatModelLabel("openai/gpt-oss-120b"),
       accountLabel: getProviderAccountLabel("Groq"),
-      speedTagAr: "سريع وذكي · يتطلب مفتاح Groq مفعّلاً",
-      speedTagFr: "Rapide & précis · Nécessite une clé Groq active",
+      speedTagAr: "قوي جداً وسريع (120B) · يدعم الأدوات والبرمجة",
+      speedTagFr: "Puissant & rapide (120B) · Outils & code",
       available: hasGroq,
       supportsMedia: false,
       supportsWebSearch: false,
     },
     {
-      id: "Groq:llama-3.1-8b-instant",
+      id: "Groq:qwen/qwen3.8-27b",
       provider: "Groq",
-      model: "llama-3.1-8b-instant",
-      modelLabel: formatModelLabel("llama-3.1-8b-instant"),
+      model: "qwen/qwen3.8-27b",
+      modelLabel: formatModelLabel("qwen/qwen3.8-27b"),
       accountLabel: getProviderAccountLabel("Groq"),
-      speedTagAr: "خفيف جداً · يتطلب مفتاح Groq مفعّلاً",
-      speedTagFr: "Ultra-léger · Nécessite une clé Groq active",
+      speedTagAr: "متوازن وسريع (Qwen 27B) · ممتاز للعربية والبرمجة",
+      speedTagFr: "Équilibré & rapide (Qwen 27B) · Arabe & code",
+      available: hasGroq,
+      supportsMedia: false,
+      supportsWebSearch: false,
+    },
+    {
+      id: "Groq:openai/gpt-oss-20b",
+      provider: "Groq",
+      model: "openai/gpt-oss-20b",
+      modelLabel: formatModelLabel("openai/gpt-oss-20b"),
+      accountLabel: getProviderAccountLabel("Groq"),
+      speedTagAr: "خفيف وفائق السرعة (20B) · للمحادثة والأدوات",
+      speedTagFr: "Léger & ultra-rapide (20B) · Chat & outils",
       available: hasGroq,
       supportsMedia: false,
       supportsWebSearch: false,
@@ -233,14 +269,29 @@ function selectManualBrain(
         (!brainPreference.provider || b.provider === brainPreference.provider)
     );
     if (!requested || !requested.available) {
+      const inferredProvider: ProviderName =
+        requested?.provider ??
+        (brainPreference.provider === "Groq" ? "Groq" : "Gemini");
+      const inferredRequested: AvailableBrainItem = requested ?? {
+        id: `${inferredProvider}:${brainPreference.model}`,
+        provider: inferredProvider,
+        model: brainPreference.model,
+        modelLabel: formatModelLabel(brainPreference.model),
+        accountLabel: getProviderAccountLabel(inferredProvider),
+        speedTagAr: "",
+        speedTagFr: "",
+        available: false,
+        supportsMedia: inferredProvider === "Gemini",
+        supportsWebSearch: inferredProvider === "Gemini",
+      };
       return {
         selected: null,
-        requestedBrain: requested ?? null,
+        requestedBrain: inferredRequested,
         unsupportedMedia: false,
         missingRequested: true,
         suggestedBrain: pickSuggestedAlternative(
-          requested?.provider,
-          requested?.model,
+          inferredRequested.provider,
+          inferredRequested.model,
           hasBinaryMedia
         ),
       };
@@ -338,6 +389,14 @@ function getProviderMaskedKey(provider: ProviderName): string | null {
 
 function formatModelLabel(model: string): string {
   switch (model) {
+    case "gemini-3.1-flash-lite":
+      return "Gemini 3.1 Flash-Lite";
+    case "gemini-3-flash-preview":
+      return "Gemini 3 Flash";
+    case "gemini-3.5-flash":
+      return "Gemini 3.5 Flash";
+    case "gemini-3.6-flash":
+      return "Gemini 3.6 Flash";
     case "gemini-flash-lite-latest":
       return "Gemini Flash-Lite";
     case "gemini-3.5-flash-lite":
@@ -348,6 +407,12 @@ function formatModelLabel(model: string): string {
       return "Gemini Helium";
     case "gemini-4-hydrogen":
       return "Gemini 4 Hydrogen";
+    case "openai/gpt-oss-120b":
+      return "Groq GPT-OSS 120B";
+    case "qwen/qwen3.8-27b":
+      return "Groq Qwen 3.8 27B";
+    case "openai/gpt-oss-20b":
+      return "Groq GPT-OSS 20B";
     case "llama-3.3-70b-versatile":
       return "Groq Llama-3.3-70B";
     case "llama-3.1-8b-instant":
@@ -399,8 +464,8 @@ function getSystemKeysStatus() {
       accountLabel: getProviderAccountLabel("Groq"),
       configured: Boolean(process.env.GROQ_API_KEY?.trim()),
       maskedKey: getProviderMaskedKey("Groq"),
-      defaultModel: "llama-3.3-70b-versatile",
-      defaultModelLabel: formatModelLabel("llama-3.3-70b-versatile"),
+      defaultModel: "openai/gpt-oss-120b",
+      defaultModelLabel: formatModelLabel("openai/gpt-oss-120b"),
     },
   ];
 
@@ -2545,7 +2610,7 @@ const baseFunctionTools = [
     type: "function" as const,
     name: "learnAndBuildSkill",
     description:
-      "Create and save a structured learned skill (mini-feature with fields and rules) after the user confirms the design or explicitly asks to build/save a skill.",
+      "Create and save a structured learned skill (data tracker inside the Skills tab ONLY). DO NOT use this tool when the user asks to add a UI button, box, field, or control ('خانة' / 'زر' / 'ميزة في الواجهة') to the app interface — for app UI modifications, ALWAYS inspect code and use patch_file.",
     parameters: {
       type: "object",
       properties: {
@@ -3103,7 +3168,7 @@ function buildSystemInstruction(
     "PERSONAL DATA ACCESS: You HAVE direct read and write access to the authenticated user's Personal Profile, Context Summary, Saved Skill Entries, Active Agreement Rules, Saved Commands, and Connected Apps & Pages shown below. Answer directly and accurately using the exact values below when asked.",
     "TAKE ACTION DIRECTLY: Whenever the user asks you to check, read, update, create, delete, build a feature, connect a link/app/page, deploy, switch language, open a tab, or inspect/edit code, execute the needed tools immediately in the same turn and report the concrete result.",
     "PLAIN HUMAN LANGUAGE ONLY: NEVER mention internal tool or function names in your replies to the user.",
-    "UI, COLORS, THEME & ADDING BUTTONS/FIELDS: Whenever the user asks to change the app color, accent color, theme, background, or light/dark mode, ALWAYS call setAppTheme FIRST so the color and theme apply instantaneously across the entire live app. Whenever the user asks to ADD a new button/field or modify source code (إضافة زر / خانة / ميزة / تعديل الكود), follow this fast atomic flow: (1) call search_in_file or read_file on the exact target files, (2) call patch_file using the edits[] array so ALL changes inside each file commit ONCE atomically (e.g., src/types.ts interface + Arabic + French labels in ONE commit; src/App.tsx desktop header + mobile top bar in ONE commit; src/components/ChatView.tsx props + button JSX in ONE commit). Keep TypeScript types consistent across parent & child files. If patch_file returns candidate line numbers, immediately read_file on those lines and retry once. NEVER loop read_file repeatedly, NEVER make 3 separate commits to the same file, and NEVER stop after search_in_file without calling patch_file.",
+    "UI, COLORS, THEME & ADDING BUTTONS/FIELDS: Whenever the user asks to change the app color, accent color, theme, background, or light/dark mode, ALWAYS call setAppTheme FIRST so the color and theme apply instantaneously across the entire live app. CRITICAL DISTINCTION — UI BOX/BUTTON ('خانة' / 'زر') VS LEARNED SKILL ('مهارة'): Whenever the user asks to ADD a new button, box, control, or field in the app interface (e.g., 'أضف خانة تسمى...', 'أضف زر...', 'تعديل الواجهة/الكود'), that ALWAYS means modifying the real React UI code (such as src/components/ChatView.tsx, src/App.tsx, src/types.ts) via GitHub tools — NEVER call learnAndBuildSkill or addAgreementRule instead of modifying the UI, and NEVER just reply conversationally without calling tools! Follow this fast atomic flow: (1) call search_in_file or read_file on the exact target files, (2) call patch_file using the edits[] array so ALL changes inside each file commit ONCE atomically (e.g., src/types.ts interface + Arabic + French labels in ONE commit; src/App.tsx desktop header + mobile top bar in ONE commit; src/components/ChatView.tsx props + button JSX in ONE commit). Keep TypeScript types consistent across parent & child files. If patch_file returns candidate line numbers, immediately read_file on those lines and retry once. NEVER loop read_file repeatedly, NEVER make 3 separate commits to the same file, and NEVER stop after search_in_file without calling patch_file.",
     "CONNECTED APPS & PAGES: To save a new external app/page link, call addConnectedLink. To read live content, latest news, HTML, RSS, or JSON from any connected app or web page URL, call fetch_connected_page directly.",
     "EXECUTING CODE & COMMITS: NEVER claim an edit or commit succeeded unless patch_file/write_file/delete_file returned status 'written' or 'deleted'. If GitHub returns HTTP 401/403, explain clearly that the GitHub token needs write permission on the repository instead of pretending it succeeded.",
     "Do not invent fake data or claim you executed an action unless you actually called the corresponding tool and got a successful result.",
@@ -3165,6 +3230,19 @@ function extractErrorMessage(
 ): { status: number; message: string } {
   const raw = err instanceof Error ? err.message : String(err);
   if (
+    raw.includes("invalid_api_key") ||
+    raw.includes("Invalid API Key") ||
+    raw.includes("HTTP 401")
+  ) {
+    return {
+      status: 401,
+      message:
+        lang === "fr"
+          ? "La clé API de ce fournisseur est invalide ou expirée (401). Mettez à jour la clé sur Vercel."
+          : "مفتاح API لهذا العقل غير صالح أو منتهي الصلاحية (401). يرجى تحديثه في متغيرات البيئة.",
+    };
+  }
+  if (
     raw.includes("API_KEY_INVALID") ||
     raw.includes("PERMISSION_DENIED") ||
     raw.includes("403")
@@ -3173,8 +3251,8 @@ function extractErrorMessage(
       status: 403,
       message:
         lang === "fr"
-          ? "La clé API Gemini est invalide ou manquante dans les variables d'environnement du serveur."
-          : "مفتاح Gemini API غير صالح أو غير متوفر في إعدادات البيئة على الخادم.",
+          ? "La clé API est invalide ou l'accès est refusé (403) dans les variables d'environnement du serveur."
+          : "مفتاح API غير صالح أو تم رفض الوصول (403) في إعدادات البيئة على الخادم.",
     };
   }
   if (raw.includes("RESOURCE_EXHAUSTED") || raw.includes("429")) {
@@ -3182,8 +3260,32 @@ function extractErrorMessage(
       status: 429,
       message:
         lang === "fr"
-          ? "Limite de quota Gemini atteinte. Réessayez dans un instant."
-          : "تم بلوغ حد استخدام Gemini مؤقتاً. يرجى المحاولة بعد قليل.",
+          ? "Limite de quota atteinte (429). Réessayez dans un instant."
+          : "تم بلوغ حد الاستخدام مؤقتاً (429). يرجى المحاولة بعد قليل.",
+    };
+  }
+  if (
+    raw.includes("503") ||
+    raw.includes("UNAVAILABLE") ||
+    raw.toLowerCase().includes("high demand")
+  ) {
+    return {
+      status: 503,
+      message:
+        lang === "fr"
+          ? "Ce modèle subit actuellement une forte demande (503). Réessayez ou choisissez un autre cerveau."
+          : "هذا العقل يواجه ضغطاً مرتفعاً مؤقتاً لدى المزوّد (503). يرجى اختيار عقل آخر.",
+    };
+  }
+  if (raw.includes("HTTP 400") || raw.includes("HTTP 404")) {
+    const codeMatch = raw.match(/HTTP\s+(400|404)/);
+    const code = codeMatch ? codeMatch[1] : "400";
+    return {
+      status: Number(code),
+      message:
+        lang === "fr"
+          ? `Le fournisseur IA a rejeté la requête (${code}).`
+          : `رفض مزوّد هذا العقل الطلب برمز (${code}).`,
     };
   }
   return {
@@ -3268,9 +3370,70 @@ app.get("/api/health", (_req, res) => {
   res.json({ ok: true });
 });
 
-app.get("/api/system/status", (_req, res) => {
+app.get("/api/system/status", async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  res.json(getSystemKeysStatus());
+  const status = getSystemKeysStatus();
+  if (req.query.probe === "1") {
+    const probes: Record<string, unknown> = {};
+    const ghToken = process.env.GITHUB_TOKEN?.trim() || "";
+    const repoInfo = parseGitHubRepo(process.env.GITHUB_REPO);
+    if (ghToken && repoInfo) {
+      try {
+        const r = await withTimeout(
+          fetch(`https://api.github.com/repos/${repoInfo.owner}/${repoInfo.repo}`, {
+            headers: {
+              Authorization: `Bearer ${ghToken}`,
+              Accept: "application/vnd.github+json",
+              "User-Agent": "AMIGO1-Probe",
+            },
+          }),
+          5000,
+          "GitHub(probe)"
+        );
+        const d = (await r.json().catch(() => ({}))) as {
+          default_branch?: string;
+          permissions?: { admin?: boolean; push?: boolean; pull?: boolean };
+          message?: string;
+        };
+        probes.github = {
+          httpStatus: r.status,
+          ok: r.ok,
+          defaultBranch: d.default_branch ?? null,
+          canPush: d.permissions?.push ?? null,
+          canPull: d.permissions?.pull ?? null,
+          message: r.ok ? "ok" : d.message || "error",
+        };
+      } catch (e) {
+        probes.github = { ok: false, error: e instanceof Error ? e.message : "probe failed" };
+      }
+    }
+    const groqKey = process.env.GROQ_API_KEY?.trim() || "";
+    if (groqKey) {
+      try {
+        const gr = await withTimeout(
+          fetch("https://api.groq.com/openai/v1/models", {
+            headers: { Authorization: `Bearer ${groqKey}` },
+          }),
+          5000,
+          "Groq(probe)"
+        );
+        const gd = (await gr.json().catch(() => ({}))) as {
+          error?: { message?: string; code?: string };
+        };
+        probes.groq = {
+          httpStatus: gr.status,
+          ok: gr.ok,
+          code: gd?.error?.code ?? null,
+          message: gr.ok ? "ok" : gd?.error?.message ?? `HTTP ${gr.status}`,
+        };
+      } catch (e) {
+        probes.groq = { ok: false, error: e instanceof Error ? e.message : "probe failed" };
+      }
+    }
+    res.json({ ...status, probes });
+    return;
+  }
+  res.json(status);
 });
 
 app.post("/api/amigo/chat", async (req, res) => {
@@ -3535,7 +3698,7 @@ app.post("/api/amigo/chat", async (req, res) => {
   let sawRateLimit = false;
 
   const MAX_TOOL_ROUNDS = 10;
-  const CANDIDATE_BUDGET_MS = 44000;
+  const CANDIDATE_BUDGET_MS = 56000;
   const hasCommittedWrite = (actions: ExecutedAction[]) =>
     actions.some(
       (a) =>
@@ -3685,7 +3848,7 @@ app.post("/api/amigo/chat", async (req, res) => {
 
         for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
           const controller = new AbortController();
-          const timeout = setTimeout(() => controller.abort(), 20000);
+          const timeout = setTimeout(() => controller.abort(), 45000);
           try {
             let bodyPayload: Record<string, unknown> = {
               model: candidate.model,

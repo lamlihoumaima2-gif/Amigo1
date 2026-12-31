@@ -111,7 +111,7 @@ export async function askAmigoAgent(
   appContext?: AppLiveContext
 ): Promise<AgentResult> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 95000);
+  const timeout = setTimeout(() => controller.abort(), 160000);
   try {
     const response = await fetch("/api/amigo/chat", {
       method: "POST",
