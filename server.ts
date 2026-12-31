@@ -241,13 +241,7 @@ function buildFallbackChain(
     );
     if (match && !(hasBinaryMedia && !match.supportsMedia)) {
       usedManual = true;
-      const merged: RouterCandidate[] = [
-        { provider: match.provider, model: match.model },
-        ...autoChain.filter(
-          (c) => !(c.provider === match.provider && c.model === match.model)
-        ),
-      ];
-      return { chain: merged, usedManual };
+      return { chain: [{ provider: match.provider, model: match.model }], usedManual };
     }
   }
 
