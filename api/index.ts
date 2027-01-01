@@ -122,13 +122,13 @@ function getAvailableBrains(): AvailableBrainItem[] {
       supportsWebSearch: true,
     },
     {
-      id: "Gemini:gemini-3.6-flash",
+      id: "Gemini:gemini-helium",
       provider: "Gemini",
-      model: "gemini-3.6-flash",
-      modelLabel: formatModelLabel("gemini-3.6-flash"),
+      model: "gemini-helium",
+      modelLabel: formatModelLabel("gemini-helium"),
       accountLabel: getProviderAccountLabel("Gemini"),
-      speedTagAr: "جديد ومتوازن (~8ث) · برمجة وتنفيذ أدوات وصور",
-      speedTagFr: "Nouveau & équilibré (~8s) · Code, outils & média",
+      speedTagAr: "جيميني هيليوم الذكي (~2ث) · تحليل عميق وصور وأدوات وبحث",
+      speedTagFr: "Gemini Helium (~2s) · Analyse avancée, média & outils",
       available: hasGemini,
       supportsMedia: true,
       supportsWebSearch: true,
@@ -139,8 +139,8 @@ function getAvailableBrains(): AvailableBrainItem[] {
       model: "gemini-flash-lite-latest",
       modelLabel: formatModelLabel("gemini-flash-lite-latest"),
       accountLabel: getProviderAccountLabel("Gemini"),
-      speedTagAr: "احتياطي سريع (~4ث) · صور وصوت وأدوات وبحث",
-      speedTagFr: "Secours rapide (~4s) · Média, outils & web",
+      speedTagAr: "سريع ومستقر (~1.5ث) · صور وصوت وأدوات وبحث",
+      speedTagFr: "Rapide & stable (~1,5s) · Média, outils & web",
       available: hasGemini,
       supportsMedia: true,
       supportsWebSearch: true,
@@ -151,32 +151,8 @@ function getAvailableBrains(): AvailableBrainItem[] {
       model: "gemini-3-flash-preview",
       modelLabel: formatModelLabel("gemini-3-flash-preview"),
       accountLabel: getProviderAccountLabel("Gemini"),
-      speedTagAr: "ذكي للبرمجة (قد يبلغ حد الحصة 429 مؤقتاً على المفتاح المجاني)",
-      speedTagFr: "Code avancé (peut atteindre le quota 429 en offre gratuite)",
-      available: hasGemini,
-      supportsMedia: true,
-      supportsWebSearch: true,
-    },
-    {
-      id: "Gemini:gemini-3.5-flash",
-      provider: "Gemini",
-      model: "gemini-3.5-flash",
-      modelLabel: formatModelLabel("gemini-3.5-flash"),
-      accountLabel: getProviderAccountLabel("Gemini"),
-      speedTagAr: "تحليل عميق (مهلة ممتدة · قد يبطؤ مع أدوات الكود)",
-      speedTagFr: "Analyse approfondie (délai étendu · plus lent avec outils)",
-      available: hasGemini,
-      supportsMedia: true,
-      supportsWebSearch: true,
-    },
-    {
-      id: "Gemini:gemini-flash-latest",
-      provider: "Gemini",
-      model: "gemini-flash-latest",
-      modelLabel: formatModelLabel("gemini-flash-latest"),
-      accountLabel: getProviderAccountLabel("Gemini"),
-      speedTagAr: "متوازن (مهلة ممتدة · قد يواجه ضغطاً 503 أحياناً)",
-      speedTagFr: "Équilibré (délai étendu · parfois saturé 503)",
+      speedTagAr: "ذكي وسريع (~1ث) · برمجة وأدوات وصور وبحث",
+      speedTagFr: "Rapide & intelligent (~1s) · Code, outils & média",
       available: hasGemini,
       supportsMedia: true,
       supportsWebSearch: true,
@@ -3170,6 +3146,7 @@ function buildSystemInstruction(
   return [
     "You are AMIGO1, the user's personal autonomous smart assistant with FULL AUTHORIZED PERMISSIONS and REAL awareness of your own app.",
     languageDirective,
+    "COLLABORATIVE DUAL-ROLE ARCHITECTURE: The currently selected AI brain serves as the analytical conversational partner with the user, while AMIGO1 Supervisor actively monitors context and manages memory, learned skills, agreement rules, commands, and session closeout logs without interrupting the flow.",
     "SELF-AWARENESS & HONESTY ABOUT SCREEN/CODE: Always use the 'Live App Screen & Architecture Blueprint' below when asked what is on the screen, where buttons are located, or what AMIGO1 consists of. NEVER hallucinate navigation tabs in the top bar or guess UI elements that don't exist. When asked about exact source code or to inspect/edit files, call list_files, search_in_file, or read_file FIRST and cite only what you actually read!",
     "FULL AUTONOMOUS PERMISSIONS GRANTED: The owner has ALREADY pre-authorized and granted you COMPLETE permissions across the entire application, personal profile, agreement rules, saved commands, learned skills, connected apps & pages (Links hub), source code inspection (list, search, read), GitHub repository edits (patch, write, delete non-core files, commit history), Vercel deployments (check & trigger deploy), and live web search/URL reading.",
     "NEVER ASK FOR PERMISSION OR OFFER TO START LATER: NEVER ask 'هل أوافق على الحذف؟', 'هل تفضل أن نبدأ الآن...؟', 'هل تريد أن أبدأ؟', or propose a plan waiting for approval. NEVER tell the user to ask Gemini or a developer for permissions or tools. Start executing immediately in the same turn.",
@@ -3523,11 +3500,11 @@ app.post("/api/amigo/chat", async (req, res) => {
       error:
         lang === "fr"
           ? sugLabel
-            ? `${reqLabel} ne prend pas en charge les images, fichiers PDF ou messages vocaux. Aucun changement automatique n'a été effectué — approuvez le passage à ${sugLabel} ou choisissez un autre cerveau manuellement.`
-            : `${reqLabel} ne prend pas en charge les images, fichiers PDF ou messages vocaux. Configurez GEMINI_API_KEY sur Vercel ou envoyez un texte.`
+            ? `${reqLabel} ne prend pas en charge ce type de média. Aucun changement automatique n'a été effectué — approuvez le passage à ${sugLabel} ou choisissez un autre cerveau manuellement.`
+            : `${reqLabel} ne prend pas en charge ce type de média. Configurez GEMINI_API_KEY sur Vercel ou envoyez un texte.`
           : sugLabel
-            ? `العقل المختار (${reqLabel}) لا يدعم الصور أو الملفات الصوتية أو PDF. لم يتم التبديل تلقائياً — وافق على التبديل إلى ${sugLabel} أو اختر عقلاً آخر يدوياً.`
-            : `العقل المختار (${reqLabel}) لا يدعم الصور أو الملفات الصوتية أو PDF. يرجى تفعيل GEMINI_API_KEY على Vercel أو إرسال رسالة نصية.`,
+            ? `العقل المختار (${reqLabel}) لا يدعم هذا النوع من المرفقات. لم يتم التبديل تلقائياً — وافق على التبديل إلى ${sugLabel} أو اختر عقلاً آخر يدوياً.`
+            : `العقل المختار (${reqLabel}) لا يدعم هذا النوع من المرفقات. يرجى تفعيل GEMINI_API_KEY على Vercel أو إرسال رسالة نصية.`,
       failedBrain: toSuggestion(selection.requestedBrain),
       suggestedBrain: selection.suggestedBrain,
       missingKeys: status.missingKeys,
@@ -3552,8 +3529,8 @@ app.post("/api/amigo/chat", async (req, res) => {
               : `العقل المختار (${reqLabel}) غير متاح حالياً بسبب نقص المفتاح على Vercel.`
           : hasBinaryMedia
             ? lang === "fr"
-              ? "L'analyse des images, fichiers PDF et messages vocaux nécessite GEMINI_API_KEY dans les variables d'environnement Vercel."
-              : "تحليل الصور وملفات PDF والرسائل الصوتية يتطلب توفر GEMINI_API_KEY في متغيرات البيئة على Vercel."
+              ? "L'analyse des images, fichiers PDF et messages vocaux nécessite GEMINI_API_KEY sur Vercel."
+              : "تحليل الصور والملفات والرسائل الصوتية يتطلب توفر GEMINI_API_KEY على Vercel."
             : lang === "fr"
               ? "Aucune clé API IA n'est configurée sur Vercel (GEMINI_API_KEY ou GROQ_API_KEY)."
               : "لا يوجد أي مفتاح API مُعدّ على Vercel (GEMINI_API_KEY أو GROQ_API_KEY).",
@@ -3742,6 +3719,9 @@ app.post("/api/amigo/chat", async (req, res) => {
                 input: runningInput as Parameters<typeof ai.interactions.create>[0]["input"],
                 system_instruction: systemInstruction,
                 tools: selectedTools,
+                ...(candidate.model === "gemini-helium"
+                  ? { generation_config: { thinking_level: "low" as const } }
+                  : {}),
                 store: false,
               }),
               roundTimeoutMs,
@@ -3835,7 +3815,6 @@ app.post("/api/amigo/chat", async (req, res) => {
 
       if (candidate.provider === "Groq") {
         const apiKey = process.env.GROQ_API_KEY?.trim() || "";
-        const endpoint = GROQ_ENDPOINT;
         const executedActions: ExecutedAction[] = [];
         const oaiMessages: Array<Record<string, unknown>> = [
           { role: "system", content: systemInstruction },
@@ -3865,7 +3844,7 @@ app.post("/api/amigo/chat", async (req, res) => {
               tools: openAITools,
               tool_choice: "auto",
             };
-            let response = await fetch(endpoint, {
+            let response = await fetch(GROQ_ENDPOINT, {
               method: "POST",
               headers: {
                 Authorization: `Bearer ${apiKey}`,
@@ -3880,7 +3859,7 @@ app.post("/api/amigo/chat", async (req, res) => {
                 model: candidate.model,
                 messages: oaiMessages,
               };
-              response = await fetch(endpoint, {
+              response = await fetch(GROQ_ENDPOINT, {
                 method: "POST",
                 headers: {
                   Authorization: `Bearer ${apiKey}`,
@@ -4113,6 +4092,476 @@ app.post("/api/amigo/summarize", async (req, res) => {
   }
 });
 
+// AMIGO1 Supervisor & Memory Manager: executes rapid commands from the user without interrupting the active conversational brain
+app.post("/api/amigo/supervisor", async (req, res) => {
+  const lang: Lang = req.body?.lang === "fr" ? "fr" : "ar";
+  const command = sanitizeString(req.body?.command, 2000);
+  if (!command) {
+    res.status(400).json({
+      error:
+        lang === "fr"
+          ? "L'ordre destiné à AMIGO1 Superviseur est vide."
+          : "الأمر الموجّه إلى AMIGO1 المراقب فارغ.",
+    });
+    return;
+  }
+
+  const rawRecent = Array.isArray(req.body?.recentMessages)
+    ? req.body.recentMessages
+    : [];
+  const recentTranscript = rawRecent
+    .slice(-14)
+    .map((m: unknown) => {
+      const obj = (m ?? {}) as Record<string, unknown>;
+      const who = obj.sender === "ai" ? "Brain" : "User";
+      const txt = sanitizeString(obj.text, 800);
+      return txt ? `${who}: ${txt}` : "";
+    })
+    .filter(Boolean)
+    .join("\n");
+
+  const contextSummary = sanitizeString(req.body?.contextSummary, 4000);
+  const rawProfile = (req.body?.userProfile ?? {}) as Record<string, unknown>;
+  const userProfile: UserProfileContext = {
+    fullName: sanitizeString(rawProfile.fullName, 120),
+    email: sanitizeString(rawProfile.email, 254),
+    phone: sanitizeString(rawProfile.phone, 40),
+    postalCode: sanitizeString(rawProfile.postalCode, 24),
+    postalAddress: sanitizeString(rawProfile.postalAddress, 300),
+    country: sanitizeString(rawProfile.country, 80),
+    smartGuardEnabled: Boolean(rawProfile.smartGuardEnabled),
+    protectionMode: sanitizeString(rawProfile.protectionMode, 30),
+  };
+  const rawRules = Array.isArray(req.body?.agreementRules) ? req.body.agreementRules : [];
+  const activeRules: RuleInput[] = rawRules
+    .slice(0, 30)
+    .map((r: unknown) => {
+      const obj = (r ?? {}) as Record<string, unknown>;
+      return {
+        title: sanitizeString(obj.title, 120),
+        rule: sanitizeString(obj.rule, 600),
+        enabled: obj.enabled !== false,
+      };
+    })
+    .filter((r: RuleInput) => r.enabled && (r.title || r.rule));
+
+  const rawSkills = Array.isArray(req.body?.skills) ? req.body.skills : [];
+  const skills: SkillInput[] = rawSkills
+    .slice(0, 20)
+    .map((s: unknown) => {
+      const obj = (s ?? {}) as Record<string, unknown>;
+      return {
+        skillName: sanitizeString(obj.skillName, 100),
+        understoodSummary: sanitizeString(obj.understoodSummary, 400),
+        rules: Array.isArray(obj.rules)
+          ? obj.rules.slice(0, 10).map((x) => sanitizeString(x, 200)).filter(Boolean)
+          : [],
+        requiredFields: Array.isArray(obj.requiredFields)
+          ? obj.requiredFields.slice(0, 10).map((x) => sanitizeString(x, 60)).filter(Boolean)
+          : [],
+      };
+    })
+    .filter((s: SkillInput) => s.skillName);
+
+  const rawLinks = Array.isArray(req.body?.connectedLinks) ? req.body.connectedLinks : [];
+  const connectedLinks: ConnectedLinkInput[] = rawLinks
+    .slice(0, 30)
+    .map((l: unknown) => {
+      const obj = (l ?? {}) as Record<string, unknown>;
+      return {
+        name: sanitizeString(obj.name, 120),
+        url: sanitizeString(obj.url, 500),
+        kind: obj.kind === "page" ? "page" : "app",
+        notes: sanitizeString(obj.notes, 500),
+        enabled: obj.enabled !== false,
+      };
+    })
+    .filter((l: ConnectedLinkInput) => l.name && l.url);
+
+  const appContext = sanitizeAppLiveContext(req.body?.appContext);
+  const baseInstruction = buildSystemInstruction(
+    lang,
+    contextSummary,
+    activeRules,
+    skills,
+    userProfile,
+    connectedLinks,
+    appContext
+  );
+
+  const supervisorPromptHeader =
+    lang === "fr"
+      ? "ROLE SUPERVISEUR AMIGO1 : Tu es le superviseur et gestionnaire de mémoire/registres en arrière-plan pendant que l'utilisateur discute avec le cerveau conversationnel. Exécute immédiatement l'ordre direct de l'utilisateur (ex : enregistrer une compétence avec learnAndBuildSkill, ajouter une règle avec addAgreementRule, sauver une commande avec saveCommand, ajouter une entrée avec addSkillEntry, ou gérer un lien/profil/thème) en t'appuyant sur le contexte récent ci-dessous. Réponds en 1 à 3 phrases claires confirmant ce qui a été enregistré, sans interrompre le fil principal."
+      : "دورك الآن هو **AMIGO1 المراقب الذكي ومدير الذاكرة والسجلات**: يراقب سياق الحوار الدائر مع العقل المحاور وينفّذ أوامر المستخدم السريعة فوراً في الذاكرة والسجلات (مثل حفظ مهارة عبر learnAndBuildSkill، أو تسجيل قرار في قواعد الاتفاق عبر addAgreementRule، أو حفظ أمر عبر saveCommand، أو تسجيل قيمة في سجل مهارة عبر addSkillEntry، أو ربط رابط/تحديث الملف الشخصي/المظهر) اعتماداً على السياق المرفق. أجب باختصار (1 إلى 3 جمل) لتأكيد ما تم تسجيله دون قطع سياق المحادثة الأساسي.";
+
+  const supervisorInstruction = `${supervisorPromptHeader}\n\n${baseInstruction}`;
+  const userInputText = recentTranscript
+    ? `${lang === "fr" ? "Contexte récent de la conversation" : "سياق المحادثة الحالي"}:\n${recentTranscript}\n\n${lang === "fr" ? "Ordre direct pour AMIGO1 Superviseur" : "أمر مباشر لـ AMIGO1 المراقب"}: ${command}`
+    : command;
+
+  const executedActions: ExecutedAction[] = [];
+  const hasGemini = Boolean(process.env.GEMINI_API_KEY?.trim());
+  const hasGroq = Boolean(process.env.GROQ_API_KEY?.trim());
+
+  if (!hasGemini && !hasGroq) {
+    res.status(503).json({
+      error:
+        lang === "fr"
+          ? "Aucune clé API IA n'est configurée pour AMIGO1 Superviseur."
+          : "لا يوجد مفتاح API مفعّل لتشغيل AMIGO1 المراقب.",
+    });
+    return;
+  }
+
+  try {
+    if (hasGemini) {
+      const supervisorModels = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
+      for (const modelName of supervisorModels) {
+        try {
+          let runningInput: Array<Record<string, unknown>> = [
+            { type: "user_input", content: [{ type: "text", text: userInputText }] },
+          ];
+          let finalText = "";
+
+          for (let round = 0; round < 5; round++) {
+            const interaction = await withTimeout(
+              ai.interactions.create({
+                model: modelName,
+                input: runningInput as Parameters<typeof ai.interactions.create>[0]["input"],
+                system_instruction: supervisorInstruction,
+                tools: baseFunctionTools,
+                store: false,
+              }),
+              22000,
+              `Supervisor(${modelName}-r${round + 1})`
+            );
+
+            const steps = (interaction.steps ?? []) as Array<Record<string, unknown>>;
+            const functionCalls = steps.filter((s) => s.type === "function_call");
+            if (functionCalls.length === 0) {
+              finalText = interaction.output_text?.trim() || "";
+              break;
+            }
+
+            const resultSteps: Array<Record<string, unknown>> = [];
+            for (const call of functionCalls) {
+              const name = typeof call.name === "string" ? call.name : "";
+              const callId = typeof call.id === "string" ? call.id : "";
+              const args = (call.arguments ?? {}) as Record<string, unknown>;
+              const output = await executeAgentTool(name, args, {
+                lang,
+                latestUserText: command,
+                executedActions,
+              });
+              resultSteps.push({
+                type: "function_result",
+                call_id: callId,
+                name,
+                result: JSON.stringify(output),
+              });
+            }
+
+            runningInput = [...runningInput, ...steps, ...resultSteps];
+            if (round === 4) {
+              finalText = interaction.output_text?.trim() || "";
+            }
+          }
+
+          const reply =
+            finalText ||
+            (executedActions.length > 0
+              ? lang === "fr"
+                ? "AMIGO1 Superviseur a enregistré l'action dans vos registres."
+                : "قام AMIGO1 المراقب بتنفيذ وحفظ طلبك في السجلات بنجاح."
+              : "");
+          if (reply) {
+            res.json({
+              reply,
+              actions: executedActions,
+              supervisorModel: modelName,
+            });
+            return;
+          }
+        } catch (modelErr) {
+          console.warn(`Supervisor ${modelName} failed:`, modelErr instanceof Error ? modelErr.message : modelErr);
+        }
+      }
+    }
+
+    if (hasGroq) {
+      const apiKey = process.env.GROQ_API_KEY?.trim() || "";
+      const oaiMessages: Array<Record<string, unknown>> = [
+        { role: "system", content: supervisorInstruction },
+        { role: "user", content: userInputText },
+      ];
+      let reply = "";
+      for (let round = 0; round < 5; round++) {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 25000);
+        try {
+          const response = await fetch(GROQ_ENDPOINT, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${apiKey}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              model: "openai/gpt-oss-120b",
+              messages: oaiMessages,
+              tools: openAITools,
+              tool_choice: "auto",
+            }),
+            signal: controller.signal,
+          });
+          if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+          }
+          const data = (await response.json()) as {
+            choices?: Array<{
+              message?: {
+                content?: string | null;
+                tool_calls?: Array<{
+                  id?: string;
+                  function?: { name?: string; arguments?: string };
+                }>;
+              };
+            }>;
+          };
+          const msg = data?.choices?.[0]?.message;
+          const toolCalls = Array.isArray(msg?.tool_calls) ? msg.tool_calls : [];
+          if (toolCalls.length === 0) {
+            reply = typeof msg?.content === "string" ? msg.content.trim() : "";
+            break;
+          }
+          oaiMessages.push({
+            role: "assistant",
+            content: msg?.content ?? null,
+            tool_calls: toolCalls,
+          });
+          for (const tc of toolCalls) {
+            const fnName = typeof tc.function?.name === "string" ? tc.function.name : "";
+            let parsedArgs: Record<string, unknown> = {};
+            if (typeof tc.function?.arguments === "string") {
+              try {
+                parsedArgs = JSON.parse(tc.function.arguments) as Record<string, unknown>;
+              } catch {
+                parsedArgs = {};
+              }
+            }
+            const output = await executeAgentTool(fnName, parsedArgs, {
+              lang,
+              latestUserText: command,
+              executedActions,
+            });
+            oaiMessages.push({
+              role: "tool",
+              tool_call_id: tc.id || `sup-${Date.now()}`,
+              content: JSON.stringify(output),
+            });
+          }
+        } finally {
+          clearTimeout(timeout);
+        }
+      }
+      if (reply || executedActions.length > 0) {
+        res.json({
+          reply:
+            reply ||
+            (lang === "fr"
+              ? "AMIGO1 Superviseur a enregistré l'action dans vos registres."
+              : "قام AMIGO1 المراقب بتنفيذ وحفظ طلبك في السجلات بنجاح."),
+          actions: executedActions,
+          supervisorModel: "openai/gpt-oss-120b",
+        });
+        return;
+      }
+    }
+
+    throw new Error("Supervisor unable to complete");
+  } catch (err) {
+    const mapped = extractErrorMessage(err, lang);
+    console.error("AMIGO1 supervisor error:", err instanceof Error ? err.message : err);
+    res.status(mapped.status).json({ error: mapped.message });
+  }
+});
+
+// End-of-session AMIGO1 closeout: summarizes session, extracts key points & optional suggested permanent rule
+app.post("/api/amigo/close-session", async (req, res) => {
+  const lang: Lang = req.body?.lang === "fr" ? "fr" : "ar";
+  const rawMessages = Array.isArray(req.body?.messages) ? req.body.messages : [];
+  const cleaned = rawMessages
+    .slice(-50)
+    .map((m: unknown) => {
+      const obj = (m ?? {}) as Record<string, unknown>;
+      return {
+        sender: obj.sender === "ai" ? "Assistant" : "User",
+        text: sanitizeString(obj.text, 1500),
+      };
+    })
+    .filter((m: { sender: string; text: string }) => m.text.length > 0);
+
+  if (cleaned.length === 0) {
+    res.status(400).json({
+      error:
+        lang === "fr"
+          ? "La session est vide."
+          : "الجلسة فارغة حالياً.",
+    });
+    return;
+  }
+
+  const transcript = cleaned
+    .map((m: { sender: string; text: string }) => `${m.sender}: ${m.text}`)
+    .join("\n")
+    .slice(0, 14000);
+
+  const hasGemini = Boolean(process.env.GEMINI_API_KEY?.trim());
+  const hasGroq = Boolean(process.env.GROQ_API_KEY?.trim());
+
+  if (!hasGemini && !hasGroq) {
+    res.status(503).json({
+      error:
+        lang === "fr"
+          ? "Aucune clé API IA n'est configurée."
+          : "لا يوجد مفتاح API مفعّل حالياً.",
+    });
+    return;
+  }
+
+  const closeoutPrompt =
+    lang === "fr"
+      ? "Tu es AMIGO1 Superviseur qui clôture la session avec le client. Analyse la conversation ci-dessous et produis un JSON strict avec : title (titre court de la session), summary (résumé clair et structuré de la session en 2 à 4 phrases), keyPoints (tableau de 3 à 5 points importants ou décisions à retenir), et suggestedRule (objet {title, rule} si une règle durable ou préférence utilisateur claire a émergé, sinon null)."
+      : "أنت AMIGO1 المراقب الذكي الذي يتدخل في نهاية الجلسة لإغلاقها وتوثيقها في السجلات. حلّل المحادثة التالية وأعد JSON دقيقاً يتضمن: title (عنوان قصير معبّر عن الجلسة)، summary (ملخص واضح للجلسة وما تم التوصل إليه في 2 إلى 4 جمل)، keyPoints (مصفوفة من 3 إلى 5 نقاط ومخرجات مهمة لتخزينها في السجلات)، وsuggestedRule (كائن {title, rule} إذا برزت قاعدة دائمة أو تفضيل مهم للمستخدم، وإلا null).";
+
+  const closeoutSchema = {
+    type: "object",
+    properties: {
+      title: { type: "string" },
+      summary: { type: "string" },
+      keyPoints: {
+        type: "array",
+        items: { type: "string" },
+      },
+      suggestedRule: {
+        type: "object",
+        properties: {
+          title: { type: "string" },
+          rule: { type: "string" },
+        },
+        nullable: true,
+      },
+    },
+    required: ["title", "summary", "keyPoints"],
+  };
+
+  try {
+    let rawJsonText = "";
+    if (hasGemini) {
+      try {
+        const interaction = await withTimeout(
+          ai.interactions.create({
+            model: CHAT_MODEL,
+            input: transcript,
+            system_instruction: closeoutPrompt,
+            response_format: {
+              type: "text",
+              mime_type: "application/json",
+              schema: closeoutSchema,
+            },
+            store: false,
+          }),
+          20000,
+          "CloseSession"
+        );
+        rawJsonText = interaction.output_text?.trim() || "";
+      } catch (gemErr) {
+        console.warn("CloseSession Gemini fallback:", gemErr instanceof Error ? gemErr.message : gemErr);
+      }
+    }
+
+    if (!rawJsonText && hasGroq) {
+      const apiKey = process.env.GROQ_API_KEY?.trim() || "";
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 20000);
+      try {
+        const response = await fetch(GROQ_ENDPOINT, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model: "openai/gpt-oss-120b",
+            messages: [
+              { role: "system", content: closeoutPrompt },
+              { role: "user", content: transcript },
+            ],
+            response_format: { type: "json_object" },
+          }),
+          signal: controller.signal,
+        });
+        if (response.ok) {
+          const data = (await response.json()) as {
+            choices?: Array<{ message?: { content?: string | null } }>;
+          };
+          rawJsonText = data?.choices?.[0]?.message?.content?.trim() || "";
+        }
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+
+    let parsed: Record<string, unknown> = {};
+    if (rawJsonText) {
+      try {
+        parsed = JSON.parse(rawJsonText) as Record<string, unknown>;
+      } catch {
+        parsed = {};
+      }
+    }
+
+    const title =
+      sanitizeString(parsed.title, 100) ||
+      (lang === "fr" ? "Clôture de session AMIGO1" : "ملخص إغلاق الجلسة");
+    const summary =
+      sanitizeString(parsed.summary, 2000) ||
+      rawJsonText.slice(0, 1200) ||
+      (lang === "fr"
+        ? "Session archivée dans les registres AMIGO1."
+        : "تم إغلاق الجلسة وتوثيقها في سجلات AMIGO1.");
+    const keyPoints = Array.isArray(parsed.keyPoints)
+      ? parsed.keyPoints
+          .map((p) => sanitizeString(p, 260))
+          .filter(Boolean)
+          .slice(0, 6)
+      : [];
+    const rawSuggested =
+      parsed.suggestedRule && typeof parsed.suggestedRule === "object"
+        ? (parsed.suggestedRule as Record<string, unknown>)
+        : null;
+    const suggestedRule =
+      rawSuggested &&
+      sanitizeString(rawSuggested.title, 100) &&
+      sanitizeString(rawSuggested.rule, 400)
+        ? {
+            title: sanitizeString(rawSuggested.title, 100),
+            rule: sanitizeString(rawSuggested.rule, 400),
+          }
+        : null;
+
+    res.json({
+      title,
+      summary,
+      keyPoints,
+      suggestedRule,
+    });
+  } catch (err) {
+    const mapped = extractErrorMessage(err, lang);
+    console.error("AMIGO1 close-session error:", err instanceof Error ? err.message : err);
+    res.status(mapped.status).json({ error: mapped.message });
+  }
+});
+
 type VideoFocusMode = "auto" | "face" | "decision";
 
 function buildVideoCallInstruction(params: {
@@ -4121,11 +4570,22 @@ function buildVideoCallInstruction(params: {
   userName?: string;
   contextSummary?: string;
   agreementRules?: Array<{ title?: string; rule?: string; enabled?: boolean }>;
+  chatHistory?: Array<{ role?: string; text?: string }>;
 }): string {
   const activeRules = (params.agreementRules ?? [])
     .filter((r) => r && r.enabled !== false && r.rule)
     .slice(0, 6)
     .map((r) => `- ${sanitizeString(r.title, 60) || "Rule"}: ${sanitizeString(r.rule, 220)}`)
+    .join("\n");
+
+  const priorChatLines = (params.chatHistory ?? [])
+    .slice(-14)
+    .map((item) => {
+      const who = item?.role === "ai" ? "AMIGO1" : "Client";
+      const txt = sanitizeString(item?.text, 260);
+      return txt ? `- ${who}: ${txt}` : "";
+    })
+    .filter(Boolean)
     .join("\n");
 
   const focusNote =
@@ -4148,7 +4608,12 @@ function buildVideoCallInstruction(params: {
     focusNote,
     params.userName ? `Client / صاحب الحساب: ${sanitizeString(params.userName, 80)}` : "",
     activeRules ? `Active user rules:\n${activeRules}` : "",
-    params.contextSummary ? `User context:\n${sanitizeString(params.contextSummary, 600)}` : "",
+    params.contextSummary ? `User context:\n${sanitizeString(params.contextSummary, 2000)}` : "",
+    priorChatLines
+      ? (params.lang === "fr"
+          ? `Discussion texte précédente avec ce même client (assure la continuité naturelle) :\n${priorChatLines}`
+          : `المحادثة العادية السابقة مع نفس الزبون (أكمل منها بسلاسة وتذكّرها):\n${priorChatLines}`)
+      : "",
     params.lang === "fr"
       ? "Ne mentionne jamais d'outils internes ni de détails techniques. Sois rassurant, vif et utile."
       : "لا تذكر أي أسماء أدوات داخلية أو تفاصيل تقنية. كن ودوداً وسريع البديهة ومفيداً.",
@@ -4186,9 +4651,10 @@ app.post("/api/amigo/video-turn", async (req, res) => {
       ? req.body.audioMimeType
       : "audio/webm";
   const userName = sanitizeString(req.body?.userName, 80);
-  const contextSummary = sanitizeString(req.body?.contextSummary, 600);
+  const contextSummary = sanitizeString(req.body?.contextSummary, 2000);
   const agreementRules = Array.isArray(req.body?.agreementRules) ? req.body.agreementRules : [];
   const rawHistory = Array.isArray(req.body?.history) ? req.body.history : [];
+  const chatHistory = Array.isArray(req.body?.chatHistory) ? req.body.chatHistory : [];
 
   if (!frameBase64 && !transcript && !audioBase64) {
     res.status(400).json({
@@ -4267,6 +4733,7 @@ app.post("/api/amigo/video-turn", async (req, res) => {
         userName,
         contextSummary,
         agreementRules,
+        chatHistory,
       }) +
       "\n" +
       (lang === "fr"

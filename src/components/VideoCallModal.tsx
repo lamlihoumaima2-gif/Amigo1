@@ -43,8 +43,15 @@ interface VideoCallModalProps {
   lang: AppLang;
   userName?: string;
   contextSummary?: string;
+  chatHistory?: Array<{ role: "user" | "ai"; text: string }>;
   agreementRules: AgreementRule[];
   brainPreference?: BrainPreference;
+  onSyncExchange?: (entry: {
+    userText?: string;
+    aiText: string;
+    visualObservation?: string;
+    modelUsed?: string;
+  }) => void;
   onClose: (summary?: VideoCallSummaryPayload) => void;
 }
 
@@ -54,7 +61,7 @@ interface CallDialogueEntry {
   text: string;
 }
 
-export type VideoCommChannel = "voice" | "text";
+export type VideoCommMode = "voice" | "text";
 
 function formatCallTimer(seconds: number): string {
   const mins = Math.floor(seconds / 60);
@@ -115,8 +122,10 @@ export function VideoCallModal({
   lang,
   userName,
   contextSummary,
+  chatHistory,
   agreementRules,
   brainPreference,
+  onSyncExchange,
   onClose,
 }: VideoCallModalProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -143,11 +152,14 @@ export function VideoCallModal({
   const speakerMutedRef = useRef(false);
   const cameraOnRef = useRef(true);
   const transportModeRef = useRef<"connecting" | "live" | "turn">("connecting");
-  const commChannelRef = useRef<VideoCommChannel>("voice");
+  const userInputModeRef = useRef<VideoCommMode>("voice");
+  const aiReplyModeRef = useRef<VideoCommMode>("voice");
   const mobileTextInputRef = useRef<HTMLInputElement | null>(null);
+  const syncedToChatCountRef = useRef(0);
 
   const [callPhase, setCallPhase] = useState<"choose" | "active">("choose");
-  const [commChannel, setCommChannel] = useState<VideoCommChannel>("voice");
+  const [userInputMode, setUserInputMode] = useState<VideoCommMode>("voice");
+  const [aiReplyMode, setAiReplyMode] = useState<VideoCommMode>("voice");
   const [facingMode, setFacingMode] = useState<"user" | "environment">("user");
   const [micMuted, setMicMuted] = useState(false);
   const [speakerMuted, setSpeakerMuted] = useState(false);
@@ -197,8 +209,12 @@ export function VideoCallModal({
   }, [transportMode]);
 
   useEffect(() => {
-    commChannelRef.current = commChannel;
-  }, [commChannel]);
+    userInputModeRef.current = userInputMode;
+  }, [userInputMode]);
+
+  useEffect(() => {
+    aiReplyModeRef.current = aiReplyMode;
+  }, [aiReplyMode]);
 
   const stopAiAudioOutput = useCallback(() => {
     scheduledSourcesRef.current.forEach((src) => {
@@ -258,20 +274,17 @@ export function VideoCallModal({
 
   const speakWithTtsFallback = useCallback(
     async (text: string) => {
-      const isTextOnly = (): boolean => commChannelRef.current === "text";
-      if (
-        !text.trim() ||
-        speakerMutedRef.current ||
-        isTextOnly() ||
-        !mountedRef.current
-      ) {
+      const wantsSilentReply = (): boolean =>
+        speakerMutedRef.current || aiReplyModeRef.current === "text";
+
+      if (!text.trim() || wantsSilentReply() || !mountedRef.current) {
         return;
       }
       stopAiAudioOutput();
       setAiSpeaking(true);
 
       const audioBase64 = await fetchAmigoTtsAudio(text, lang);
-      if (!mountedRef.current || speakerMutedRef.current || isTextOnly()) {
+      if (!mountedRef.current || wantsSilentReply()) {
         setAiSpeaking(false);
         return;
       }
@@ -289,7 +302,7 @@ export function VideoCallModal({
           await audio.play();
           return;
         } catch {
-          // Fall back to speechSynthesis
+          // Fall back to browser speech synthesis
         }
       }
 
@@ -322,6 +335,7 @@ export function VideoCallModal({
       audioMimeType?: string;
       overrideFocus?: VideoFocusMode;
       speakReply?: boolean;
+      skipChatSync?: boolean;
     }) => {
       if (!mountedRef.current) return;
       setTurnBusy(true);
@@ -340,6 +354,7 @@ export function VideoCallModal({
         contextSummary,
         agreementRules,
         brainPreference,
+        chatHistory,
         history: dialogue.slice(-6).map((d) => ({ role: d.role, text: d.text })),
       });
 
@@ -368,7 +383,22 @@ export function VideoCallModal({
             : []),
           { id: `a-${Date.now() + 1}`, role: "ai" as const, text: result.reply },
         ]);
-        if (opts.speakReply !== false && commChannelRef.current === "voice") {
+        if (!opts.skipChatSync && onSyncExchange) {
+          syncedToChatCountRef.current += 1;
+          onSyncExchange({
+            ...(userSpoken ? { userText: userSpoken } : {}),
+            aiText: result.reply,
+            ...(result.visualObservation
+              ? { visualObservation: result.visualObservation }
+              : {}),
+            modelUsed: result.modelUsed,
+          });
+        }
+        const shouldSpeak =
+          opts.speakReply !== undefined
+            ? opts.speakReply
+            : aiReplyModeRef.current === "voice";
+        if (shouldSpeak && !speakerMutedRef.current) {
           void speakWithTtsFallback(result.reply);
         }
       }
@@ -377,17 +407,19 @@ export function VideoCallModal({
       agreementRules,
       brainPreference,
       captureCurrentFrameBase64,
+      chatHistory,
       contextSummary,
       dialogue,
       focusMode,
       lang,
+      onSyncExchange,
       speakWithTtsFallback,
       userName,
     ]
   );
 
   const scheduleLivePcmPlayback = useCallback((base64Audio: string) => {
-    if (speakerMutedRef.current || commChannelRef.current === "text") return;
+    if (speakerMutedRef.current || aiReplyModeRef.current === "text") return;
     let ctx = outputAudioCtxRef.current;
     if (!ctx) {
       const AudioCtx =
@@ -428,7 +460,7 @@ export function VideoCallModal({
     }
   }, []);
 
-  const teardownVoiceConnectionOnly = useCallback(() => {
+  const teardownLiveConnectionOnly = useCallback(() => {
     if (handshakeTimerRef.current !== null) {
       window.clearTimeout(handshakeTimerRef.current);
       handshakeTimerRef.current = null;
@@ -488,7 +520,7 @@ export function VideoCallModal({
       turnRecorderRef.current = null;
     }
 
-    teardownVoiceConnectionOnly();
+    teardownLiveConnectionOnly();
 
     if (outputAudioCtxRef.current) {
       void outputAudioCtxRef.current.close().catch(() => {});
@@ -502,7 +534,7 @@ export function VideoCallModal({
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
-  }, [teardownVoiceConnectionOnly]);
+  }, [teardownLiveConnectionOnly]);
 
   const attachAudioProcessorForLive = useCallback((stream: MediaStream) => {
     if (processorRef.current || inputAudioCtxRef.current) return;
@@ -530,7 +562,7 @@ export function VideoCallModal({
       silentGain.connect(inputCtx.destination);
 
       processor.onaudioprocess = (ev) => {
-        if (micMutedRef.current || commChannelRef.current === "text") return;
+        if (micMutedRef.current || userInputModeRef.current === "text") return;
         const ws = wsRef.current;
         if (!ws || ws.readyState !== WebSocket.OPEN) return;
         if (transportModeRef.current !== "live") return;
@@ -590,7 +622,6 @@ export function VideoCallModal({
         return stream;
       } catch {
         if (withAudio) {
-          // Retry video-only if mic denied
           try {
             const videoOnly = await navigator.mediaDevices.getUserMedia({
               video: { facingMode: { ideal: targetFacing } },
@@ -606,7 +637,7 @@ export function VideoCallModal({
             setMediaError(null);
             return videoOnly;
           } catch {
-            // fall through to error
+            // fall through
           }
         }
         setCameraReady(false);
@@ -621,9 +652,9 @@ export function VideoCallModal({
     [lang]
   );
 
-  const connectVoiceSession = useCallback(
+  const connectLiveVoiceSession = useCallback(
     (stream: MediaStream) => {
-      teardownVoiceConnectionOnly();
+      teardownLiveConnectionOnly();
       setTransportMode("connecting");
       transportModeRef.current = "connecting";
 
@@ -647,21 +678,17 @@ export function VideoCallModal({
             void runHttpVideoTurn({
               transcript:
                 lang === "fr"
-                  ? "L'appel vidéo vocal vient de démarrer. Accueille le client, dis-lui ce que tu vois à la caméra et comment tu peux l'aider."
-                  : "بدأ الاتصال المرئي بالصوت الآن. رحّب بالزبون وأخبره بما تراه في الكاميرا وكيف ستساعده.",
-              speakReply: commChannelRef.current === "voice",
+                  ? "L'appel vidéo vient de démarrer. Accueille le client, dis-lui ce que tu vois à la caméra et fais le lien avec la discussion précédente s'il y en a."
+                  : "بدأ الاتصال المرئي الآن. رحّب بالزبون وأخبره بما تراه في الكاميرا واربط ذلك بسلاسة مع محادثتكما السابقة إن وُجدت.",
+              speakReply: aiReplyModeRef.current === "voice",
+              skipChatSync: true,
             });
           }
         }, 650);
       };
 
       frameTimerRef.current = window.setInterval(() => {
-        if (
-          transportModeRef.current !== "live" ||
-          commChannelRef.current === "text"
-        ) {
-          return;
-        }
+        if (transportModeRef.current !== "live") return;
         const ws = wsRef.current;
         if (!ws || ws.readyState !== WebSocket.OPEN) return;
         const b64 = captureCurrentFrameBase64();
@@ -692,6 +719,7 @@ export function VideoCallModal({
               focusMode,
               userName,
               contextSummary,
+              chatHistory: chatHistory ?? [],
               agreementRules: agreementRules
                 .filter((r) => r.enabled)
                 .map((r) => ({ title: r.title, rule: r.rule, enabled: r.enabled })),
@@ -765,6 +793,14 @@ export function VideoCallModal({
                   ? [{ id: `la-${Date.now() + 1}`, role: "ai" as const, text: finalAi }]
                   : []),
               ]);
+              if (finalAi && onSyncExchange) {
+                syncedToChatCountRef.current += 1;
+                onSyncExchange({
+                  ...(finalUser ? { userText: finalUser } : {}),
+                  aiText: finalAi,
+                  modelUsed: "Gemini 4 Live",
+                });
+              }
             }
             return;
           }
@@ -795,13 +831,15 @@ export function VideoCallModal({
       agreementRules,
       attachAudioProcessorForLive,
       captureCurrentFrameBase64,
+      chatHistory,
       contextSummary,
       focusMode,
       lang,
+      onSyncExchange,
       runHttpVideoTurn,
       scheduleLivePcmPlayback,
       stopAiAudioOutput,
-      teardownVoiceConnectionOnly,
+      teardownLiveConnectionOnly,
       userName,
     ]
   );
@@ -811,9 +849,12 @@ export function VideoCallModal({
     if (!open) return;
 
     mountedRef.current = true;
+    syncedToChatCountRef.current = 0;
     setCallPhase("choose");
-    setCommChannel("voice");
-    commChannelRef.current = "voice";
+    setUserInputMode("voice");
+    userInputModeRef.current = "voice";
+    setAiReplyMode("voice");
+    aiReplyModeRef.current = "voice";
     setCallSeconds(0);
     setDialogue([]);
     setLiveAiSubtitle("");
@@ -835,9 +876,14 @@ export function VideoCallModal({
     };
   }, [open, teardownAllResources]);
 
-  const startCallWithChannel = async (chosenChannel: VideoCommChannel) => {
-    setCommChannel(chosenChannel);
-    commChannelRef.current = chosenChannel;
+  const startActiveVideoCall = async (
+    chosenInput: VideoCommMode,
+    chosenReply: VideoCommMode
+  ) => {
+    setUserInputMode(chosenInput);
+    userInputModeRef.current = chosenInput;
+    setAiReplyMode(chosenReply);
+    aiReplyModeRef.current = chosenReply;
     setCallPhase("active");
     setCallSeconds(0);
 
@@ -848,16 +894,18 @@ export function VideoCallModal({
       setCallSeconds((prev) => prev + 1);
     }, 1000);
 
-    const isVoice = chosenChannel === "voice";
-    setMicMuted(!isVoice);
-    setSpeakerMuted(!isVoice);
+    const needsMic = chosenInput === "voice";
+    const needsSpeaker = chosenReply === "voice";
+    setMicMuted(!needsMic);
+    setSpeakerMuted(!needsSpeaker);
 
-    const stream = await acquireCameraStream(facingMode, isVoice);
+    const stream = await acquireCameraStream(facingMode, needsMic);
     if (!mountedRef.current || !stream) return;
 
-    if (isVoice) {
-      connectVoiceSession(stream);
+    if (needsMic) {
+      connectLiveVoiceSession(stream);
     } else {
+      // Customer chose to type; still supports AI voice reply OR AI written reply
       setTransportMode("turn");
       transportModeRef.current = "turn";
       window.setTimeout(() => {
@@ -866,37 +914,49 @@ export function VideoCallModal({
         void runHttpVideoTurn({
           transcript:
             lang === "fr"
-              ? "La session vidéo écrite vient de commencer. Décris brièvement ce que tu vois à la caméra et invite le client à écrire sa question ou ce qu'il veut comparer."
-              : "بدأ التواصل المرئي بالكتابة الآن. رحّب بالزبون كتابياً وصِف باختصار ما تراه في الكاميرا واطلب منه كتابة سؤاله أو ما يريد مقارنته لتختار له أحسن حل.",
-          speakReply: false,
+              ? "La session vidéo vient de démarrer. Décris brièvement ce que tu vois à la caméra, rappelle le lien avec la discussion précédente s'il y en a et invite le client à écrire sa demande."
+              : "بدأ الاتصال المرئي الآن. رحّب بالزبون وصِف باختصار ما تراه في الكاميرا واربط ذلك بمحادثتكما السابقة إن وُجدت، وأخبره أنك جاهز لقراءة ما يكتبه ومساعدته.",
+          speakReply: needsSpeaker,
+          skipChatSync: true,
         });
       }, 650);
     }
   };
 
-  const switchChannelMidCall = async (nextChannel: VideoCommChannel) => {
-    if (nextChannel === commChannelRef.current) return;
-    setCommChannel(nextChannel);
-    commChannelRef.current = nextChannel;
+  const handleChangeUserInputMode = async (nextMode: VideoCommMode) => {
+    if (nextMode === userInputModeRef.current) return;
+    setUserInputMode(nextMode);
+    userInputModeRef.current = nextMode;
 
-    if (nextChannel === "text") {
+    if (nextMode === "text") {
       setMicMuted(true);
-      setSpeakerMuted(true);
-      teardownVoiceConnectionOnly();
-      setTransportMode("turn");
-      transportModeRef.current = "turn";
       window.setTimeout(() => mobileTextInputRef.current?.focus(), 60);
     } else {
       setMicMuted(false);
-      setSpeakerMuted(false);
       const hasAudioTrack =
         streamRef.current && streamRef.current.getAudioTracks().length > 0;
       const stream = hasAudioTrack
         ? streamRef.current!
         : await acquireCameraStream(facingMode, true);
       if (stream && mountedRef.current) {
-        connectVoiceSession(stream);
+        if (transportModeRef.current !== "live") {
+          connectLiveVoiceSession(stream);
+        } else {
+          attachAudioProcessorForLive(stream);
+        }
       }
+    }
+  };
+
+  const handleChangeAiReplyMode = (nextMode: VideoCommMode) => {
+    if (nextMode === aiReplyModeRef.current) return;
+    setAiReplyMode(nextMode);
+    aiReplyModeRef.current = nextMode;
+    if (nextMode === "text") {
+      setSpeakerMuted(true);
+      stopAiAudioOutput();
+    } else {
+      setSpeakerMuted(false);
     }
   };
 
@@ -904,8 +964,8 @@ export function VideoCallModal({
     const nextFacing = facingMode === "user" ? "environment" : "user";
     setFacingMode(nextFacing);
 
-    const isVoice = commChannelRef.current === "voice";
-    if (isVoice) {
+    const needsMic = userInputModeRef.current === "voice";
+    if (needsMic) {
       if (processorRef.current) {
         try {
           processorRef.current.disconnect();
@@ -928,10 +988,10 @@ export function VideoCallModal({
       }
     }
 
-    const nextStream = await acquireCameraStream(nextFacing, isVoice);
+    const nextStream = await acquireCameraStream(nextFacing, needsMic);
     if (
       nextStream &&
-      isVoice &&
+      needsMic &&
       transportModeRef.current === "live"
     ) {
       attachAudioProcessorForLive(nextStream);
@@ -945,37 +1005,34 @@ export function VideoCallModal({
     const clean = promptText.trim();
     if (!clean) return;
     setLiveUserSubtitle(clean);
+    const shouldSpeak = aiReplyModeRef.current === "voice" && !speakerMutedRef.current;
 
-    if (commChannelRef.current === "text") {
+    // If customer chose Text Input or Silent AI Reply, fast HTTP vision turn handles both cleanly
+    // (gives structured visualObservation + bestChoiceTitle + recommendations + optional TTS WAV)
+    if (
+      userInputModeRef.current === "text" ||
+      aiReplyModeRef.current === "text" ||
+      transportModeRef.current !== "live" ||
+      !wsRef.current ||
+      wsRef.current.readyState !== WebSocket.OPEN
+    ) {
       void runHttpVideoTurn({
         transcript: clean,
         overrideFocus,
-        speakReply: false,
+        speakReply: shouldSpeak,
       });
       return;
     }
 
-    if (
-      transportModeRef.current === "live" &&
-      wsRef.current &&
-      wsRef.current.readyState === WebSocket.OPEN
-    ) {
-      const frame = captureCurrentFrameBase64();
-      if (frame) {
-        wsRef.current.send(JSON.stringify({ type: "video", data: frame }));
-      }
-      wsRef.current.send(JSON.stringify({ type: "text", text: clean }));
-      setDialogue((prev) => [
-        ...prev.slice(-14),
-        { id: `u-${Date.now()}`, role: "user", text: clean },
-      ]);
-    } else {
-      void runHttpVideoTurn({
-        transcript: clean,
-        overrideFocus,
-        speakReply: true,
-      });
+    const frame = captureCurrentFrameBase64();
+    if (frame) {
+      wsRef.current.send(JSON.stringify({ type: "video", data: frame }));
     }
+    wsRef.current.send(JSON.stringify({ type: "text", text: clean }));
+    setDialogue((prev) => [
+      ...prev.slice(-14),
+      { id: `u-${Date.now()}`, role: "user", text: clean },
+    ]);
   };
 
   const handleFocusModeChange = (nextFocus: VideoFocusMode) => {
@@ -1040,7 +1097,7 @@ export function VideoCallModal({
           await runHttpVideoTurn({
             audioBase64,
             audioMimeType: blob.type || "audio/webm",
-            speakReply: commChannelRef.current === "voice",
+            speakReply: aiReplyModeRef.current === "voice" && !speakerMutedRef.current,
           });
         } catch {
           // ignore
@@ -1082,7 +1139,9 @@ export function VideoCallModal({
         ? {
             durationSeconds: callSeconds,
             modeUsed:
-              commChannelRef.current === "voice" && transportMode === "live"
+              userInputModeRef.current === "voice" &&
+              aiReplyModeRef.current === "voice" &&
+              transportMode === "live"
                 ? "live"
                 : "turn",
             lastObservation: visualObservation,
@@ -1092,6 +1151,7 @@ export function VideoCallModal({
               role: d.role,
               text: d.text,
             })),
+            syncedToChat: syncedToChatCountRef.current > 0,
           }
         : undefined;
 
@@ -1101,7 +1161,7 @@ export function VideoCallModal({
 
   if (!open) return null;
 
-  // Step 1: Let the customer explicitly choose Voice or Text before starting the camera call
+  // Step 1: Dual Customer Choice (How YOU communicate + How AMIGO1 replies) before opening camera
   if (callPhase === "choose") {
     return (
       <div
@@ -1109,27 +1169,27 @@ export function VideoCallModal({
         aria-modal="true"
         aria-label={
           lang === "fr"
-            ? "Choisir le mode de communication vidéo"
-            : "اختيار طريقة التواصل المرئي"
+            ? "Configurer la communication vidéo"
+            : "إعداد التواصل المرئي"
         }
         className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-md text-white flex items-center justify-center p-4"
       >
         <div className="w-full max-w-md rounded-3xl bg-slate-900 border border-white/15 p-5 sm:p-6 shadow-2xl space-y-5">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-emerald-600/20 border border-emerald-400/30 flex items-center justify-center shrink-0">
-                <Video className="w-6 h-6 text-emerald-400" />
+              <div className="w-11 h-11 rounded-2xl bg-emerald-600/20 border border-emerald-400/30 flex items-center justify-center shrink-0">
+                <Video className="w-5 h-5 text-emerald-400" />
               </div>
               <div>
                 <h2 className="text-base sm:text-lg font-bold text-white">
                   {lang === "fr"
-                    ? "Communication vidéo avec AMIGO1"
+                    ? "Communication vidéo AMIGO1"
                     : "التواصل المرئي مع AMIGO1"}
                 </h2>
                 <p className="text-xs text-slate-300 mt-0.5">
                   {lang === "fr"
-                    ? "Choisissez comment vous souhaitez échanger :"
-                    : "اختر طريقة التواصل التي تفضلها أثناء فتح الكاميرا:"}
+                    ? "Choisissez comment vous parlez et comment AMIGO1 répond :"
+                    : "اختر طريقتك في التواصل وطريقة رد AMIGO1 عليك:"}
                 </p>
               </div>
             </div>
@@ -1143,52 +1203,109 @@ export function VideoCallModal({
             </button>
           </div>
 
-          <div className="space-y-3">
-            <button
-              type="button"
-              onClick={() => void startCallWithChannel("voice")}
-              className="w-full p-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 border border-emerald-400/40 text-start flex items-center gap-3.5 transition-colors min-h-[76px]"
-            >
-              <div className="w-12 h-12 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
-                <Mic className="w-6 h-6 text-white" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="text-sm sm:text-base font-bold text-white">
-                  {lang === "fr" ? "Par la voix (Appel vidéo)" : "التواصل بالصوت"}
+          {/* Choice 1: Customer Input Mode */}
+          <div className="space-y-2">
+            <p className="text-xs font-semibold text-slate-200">
+              {lang === "fr" ? "1. Comment voulez-vous parler ?" : "1. كيف تريد أن تتواصل أنت؟"}
+            </p>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setUserInputMode("voice")}
+                className={`p-3 rounded-2xl border text-start flex flex-col gap-1.5 transition-colors min-h-[76px] ${
+                  userInputMode === "voice"
+                    ? "bg-emerald-600/25 border-emerald-400 text-white"
+                    : "bg-slate-800/70 border-slate-700 text-slate-300 hover:bg-slate-800"
+                }`}
+              >
+                <div className="flex items-center gap-2 font-bold text-xs sm:text-sm">
+                  <Mic className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>{lang === "fr" ? "Parler (Voix)" : "أتكلم بالصوت"}</span>
                 </div>
-                <p className="text-xs text-emerald-50/90 mt-0.5 leading-relaxed">
-                  {lang === "fr"
-                    ? "Caméra + microphone : parlez directement et AMIGO1 vous répond à voix haute."
-                    : "كاميرا + ميكروفون: تتحدث مع AMIGO1 مباشرة ويرد عليك بالصوت فوراً."}
-                </p>
-              </div>
-            </button>
+                <span className="text-[11px] opacity-80 leading-snug">
+                  {lang === "fr" ? "Avec microphone" : "التحدث بالميكروفون"}
+                </span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => void startCallWithChannel("text")}
-              className="w-full p-4 rounded-2xl bg-blue-700 hover:bg-blue-600 border border-blue-400/40 text-start flex items-center gap-3.5 transition-colors min-h-[76px]"
-            >
-              <div className="w-12 h-12 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
-                <Keyboard className="w-6 h-6 text-white" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="text-sm sm:text-base font-bold text-white">
-                  {lang === "fr" ? "Par écrit (Caméra silencieuse)" : "التواصل بالكتابة"}
+              <button
+                type="button"
+                onClick={() => setUserInputMode("text")}
+                className={`p-3 rounded-2xl border text-start flex flex-col gap-1.5 transition-colors min-h-[76px] ${
+                  userInputMode === "text"
+                    ? "bg-blue-600/25 border-blue-400 text-white"
+                    : "bg-slate-800/70 border-slate-700 text-slate-300 hover:bg-slate-800"
+                }`}
+              >
+                <div className="flex items-center gap-2 font-bold text-xs sm:text-sm">
+                  <Keyboard className="w-4 h-4 text-blue-400 shrink-0" />
+                  <span>{lang === "fr" ? "Écrire (Texte)" : "أكتب في الخانة"}</span>
                 </div>
-                <p className="text-xs text-blue-50/90 mt-0.5 leading-relaxed">
-                  {lang === "fr"
-                    ? "Caméra + messages écrits : AMIGO1 voit votre caméra et vous répond par écrit sans audio."
-                    : "كاميرا + كتابة صامتة: يرى AMIGO1 كاميرتك وتكتب له ليرد عليك كتابةً دون صوت."}
-                </p>
-              </div>
-            </button>
+                <span className="text-[11px] opacity-80 leading-snug">
+                  {lang === "fr" ? "Sans microphone" : "كتابة بدون ميكروفون"}
+                </span>
+              </button>
+            </div>
           </div>
+
+          {/* Choice 2: AMIGO1 Reply Mode */}
+          <div className="space-y-2">
+            <p className="text-xs font-semibold text-slate-200">
+              {lang === "fr" ? "2. Comment AMIGO1 doit-il répondre ?" : "2. كيف تريد أن يرد عليك AMIGO1؟"}
+            </p>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setAiReplyMode("voice")}
+                className={`p-3 rounded-2xl border text-start flex flex-col gap-1.5 transition-colors min-h-[76px] ${
+                  aiReplyMode === "voice"
+                    ? "bg-emerald-600/25 border-emerald-400 text-white"
+                    : "bg-slate-800/70 border-slate-700 text-slate-300 hover:bg-slate-800"
+                }`}
+              >
+                <div className="flex items-center gap-2 font-bold text-xs sm:text-sm">
+                  <Volume2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>{lang === "fr" ? "Réponse vocale" : "يردّ بالصوت"}</span>
+                </div>
+                <span className="text-[11px] opacity-80 leading-snug">
+                  {lang === "fr" ? "Parle + sous-titres" : "صوت واضح + نص"}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAiReplyMode("text")}
+                className={`p-3 rounded-2xl border text-start flex flex-col gap-1.5 transition-colors min-h-[76px] ${
+                  aiReplyMode === "text"
+                    ? "bg-blue-600/25 border-blue-400 text-white"
+                    : "bg-slate-800/70 border-slate-700 text-slate-300 hover:bg-slate-800"
+                }`}
+              >
+                <div className="flex items-center gap-2 font-bold text-xs sm:text-sm">
+                  <Keyboard className="w-4 h-4 text-blue-400 shrink-0" />
+                  <span>{lang === "fr" ? "Réponse écrite" : "يردّ بالكتابة"}</span>
+                </div>
+                <span className="text-[11px] opacity-80 leading-snug">
+                  {lang === "fr" ? "Silencieux par texte" : "رد مكتوب فقط بصمت"}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void startActiveVideoCall(userInputMode, aiReplyMode)}
+            className="w-full py-3.5 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg min-h-[50px] transition-colors"
+          >
+            <Video className="w-5 h-5" />
+            <span>
+              {lang === "fr" ? "Démarrer la caméra" : "بدء الاتصال المرئي الآن"}
+            </span>
+          </button>
 
           <p className="text-[11px] text-center text-slate-400">
             {lang === "fr"
-              ? "Vous pouvez basculer entre Voix et Écrit à tout moment pendant l'appel."
-              : "يمكنك التبديل بين الصوت والكتابة في أي لحظة أثناء الاتصال المرئي."}
+              ? "La zone de saisie reste disponible à tout moment pendant l'appel."
+              : "ستظل خانة الكتابة والتبديل بين الصوت والكتابة متاحة دائماً أثناء المكالمة."}
           </p>
         </div>
       </div>
@@ -1199,33 +1316,31 @@ export function VideoCallModal({
     ? lang === "fr"
       ? "Caméra bloquée"
       : "تعذّر الوصول للكاميرا"
-    : commChannel === "text"
-      ? turnBusy
+    : turnBusy
+      ? lang === "fr"
+        ? "Analyse caméra en cours..."
+        : "يفحص الكاميرا الآن..."
+      : aiSpeaking
         ? lang === "fr"
-          ? "Analyse caméra en cours..."
-          : "يفحص الكاميرا الآن..."
-        : lang === "fr"
-          ? "Vidéo + Écrit silencieux"
-          : "تواصل مرئي بالكتابة"
-      : transportMode === "connecting"
-        ? lang === "fr"
-          ? "Connexion audio & vidéo..."
-          : "جارٍ بدء الاتصال الصوتي والمرئي..."
-        : aiSpeaking
-          ? lang === "fr"
-            ? "AMIGO1 vous parle..."
-            : "AMIGO1 يتحدث إليك الآن..."
-          : turnBusy
-            ? lang === "fr"
-              ? "Analyse caméra en cours..."
-              : "يفحص الكاميرا الآن..."
-            : transportMode === "live"
+          ? "AMIGO1 vous parle..."
+          : "AMIGO1 يرد عليك بالصوت..."
+        : `${
+            userInputMode === "voice"
               ? lang === "fr"
-                ? "En direct · Voix & Caméra"
-                : "بث مباشر · صوت وكاميرا"
+                ? "Vous : Voix"
+                : "أنت: صوت"
               : lang === "fr"
-                ? "Appel vidéo vocal actif"
-                : "اتصال مرئي بالصوت";
+                ? "Vous : Écrit"
+                : "أنت: كتابة"
+          } · ${
+            aiReplyMode === "voice"
+              ? lang === "fr"
+                ? "AMIGO1 : Voix"
+                : "الرد: صوت"
+              : lang === "fr"
+                ? "AMIGO1 : Écrit"
+                : "الرد: كتابة"
+          }`;
 
   return (
     <div
@@ -1280,7 +1395,7 @@ export function VideoCallModal({
               <button
                 type="button"
                 onClick={() =>
-                  void acquireCameraStream(facingMode, commChannel === "voice")
+                  void acquireCameraStream(facingMode, userInputMode === "voice")
                 }
                 className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold min-h-[44px]"
               >
@@ -1293,16 +1408,14 @@ export function VideoCallModal({
         )}
 
         {/* Top WhatsApp-style Caller Header Scrim */}
-        <div className="absolute top-0 inset-x-0 z-20 p-3 sm:p-5 bg-gradient-to-b from-black/85 via-black/45 to-transparent">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
+        <div className="absolute top-0 inset-x-0 z-20 p-3 sm:p-4 bg-gradient-to-b from-black/85 via-black/50 to-transparent">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
               <div
-                className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 border transition-colors ${
+                className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 border transition-colors ${
                   aiSpeaking
                     ? "bg-emerald-600 border-emerald-300 shadow-lg shadow-emerald-600/40"
-                    : commChannel === "text"
-                      ? "bg-blue-700 border-blue-400/50"
-                      : "bg-slate-800/90 border-white/20"
+                    : "bg-slate-800/90 border-white/20"
                 }`}
               >
                 <Bot className="w-5 h-5 text-white" />
@@ -1316,115 +1429,128 @@ export function VideoCallModal({
                     {formatCallTimer(callSeconds)}
                   </span>
                 </div>
-                <p className="text-xs text-slate-200 truncate">{statusText}</p>
+                <p className="text-[11px] sm:text-xs text-slate-200 truncate">
+                  {statusText}
+                </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
-              {commChannel === "voice" && (
-                <button
-                  type="button"
-                  onClick={() => setSpeakerMuted((prev) => !prev)}
-                  aria-label={
-                    speakerMuted
-                      ? lang === "fr"
-                        ? "Activer le son"
-                        : "تشغيل الصوت"
-                      : lang === "fr"
-                        ? "Couper le haut-parleur"
-                        : "كتم صوت AMIGO1"
-                  }
-                  className="min-h-[44px] min-w-[44px] rounded-full bg-black/45 hover:bg-black/70 border border-white/20 flex items-center justify-center backdrop-blur-sm"
-                >
-                  {speakerMuted ? (
-                    <VolumeX className="w-5 h-5 text-rose-300" />
-                  ) : (
-                    <Volume2 className="w-5 h-5 text-white" />
-                  )}
-                </button>
-              )}
+            <button
+              type="button"
+              onClick={handleEndCall}
+              aria-label={lang === "fr" ? "Fermer" : "إغلاق"}
+              className="min-h-[40px] min-w-[40px] rounded-full bg-black/45 hover:bg-black/70 border border-white/20 flex items-center justify-center backdrop-blur-sm shrink-0"
+            >
+              <X className="w-5 h-5 text-white" />
+            </button>
+          </div>
+
+          {/* Independent Controls: My Input (Voice/Text) + AMIGO1 Reply (Voice/Text) + Focus Mode */}
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+            {/* My Input Selector */}
+            <div className="inline-flex items-center p-0.5 rounded-xl bg-black/55 backdrop-blur-md border border-white/20 gap-0.5">
+              <span className="px-1.5 text-[10px] text-slate-300 whitespace-nowrap">
+                {lang === "fr" ? "Moi:" : "أنا:"}
+              </span>
               <button
                 type="button"
-                onClick={handleEndCall}
-                aria-label={lang === "fr" ? "Fermer" : "إغلاق"}
-                className="min-h-[44px] min-w-[44px] rounded-full bg-black/45 hover:bg-black/70 border border-white/20 flex items-center justify-center backdrop-blur-sm"
+                onClick={() => void handleChangeUserInputMode("voice")}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap min-h-[32px] transition-colors ${
+                  userInputMode === "voice"
+                    ? "bg-emerald-600 text-white"
+                    : "text-slate-200 hover:bg-white/10"
+                }`}
               >
-                <X className="w-5 h-5 text-white" />
+                <Mic className="w-3 h-3" />
+                <span>{lang === "fr" ? "Voix" : "صوت"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleChangeUserInputMode("text")}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap min-h-[32px] transition-colors ${
+                  userInputMode === "text"
+                    ? "bg-blue-600 text-white"
+                    : "text-slate-200 hover:bg-white/10"
+                }`}
+              >
+                <Keyboard className="w-3 h-3" />
+                <span>{lang === "fr" ? "Écrit" : "كتابة"}</span>
+              </button>
+            </div>
+
+            {/* AMIGO1 Reply Selector */}
+            <div className="inline-flex items-center p-0.5 rounded-xl bg-black/55 backdrop-blur-md border border-white/20 gap-0.5">
+              <span className="px-1.5 text-[10px] text-slate-300 whitespace-nowrap">
+                {lang === "fr" ? "Réponse:" : "الرد:"}
+              </span>
+              <button
+                type="button"
+                onClick={() => handleChangeAiReplyMode("voice")}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap min-h-[32px] transition-colors ${
+                  aiReplyMode === "voice"
+                    ? "bg-emerald-600 text-white"
+                    : "text-slate-200 hover:bg-white/10"
+                }`}
+              >
+                <Volume2 className="w-3 h-3" />
+                <span>{lang === "fr" ? "Voix" : "صوت"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleChangeAiReplyMode("text")}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap min-h-[32px] transition-colors ${
+                  aiReplyMode === "text"
+                    ? "bg-blue-600 text-white"
+                    : "text-slate-200 hover:bg-white/10"
+                }`}
+              >
+                <Keyboard className="w-3 h-3" />
+                <span>{lang === "fr" ? "Écrit" : "كتابة"}</span>
               </button>
             </div>
           </div>
 
-          {/* Customer Channel Switcher (Voice vs Text) + Visual Focus Mode */}
-          <div className="mt-3 space-y-2">
-            <div className="inline-flex items-center p-1 rounded-2xl bg-black/55 backdrop-blur-md border border-white/20 gap-1">
-              <button
-                type="button"
-                onClick={() => void switchChannelMidCall("voice")}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap min-h-[38px] transition-colors ${
-                  commChannel === "voice"
-                    ? "bg-emerald-600 text-white shadow-sm"
-                    : "text-slate-200 hover:bg-white/10"
-                }`}
-              >
-                <Mic className="w-3.5 h-3.5" />
-                <span>{lang === "fr" ? "Par la voix" : "بالصوت"}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void switchChannelMidCall("text")}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap min-h-[38px] transition-colors ${
-                  commChannel === "text"
-                    ? "bg-blue-600 text-white shadow-sm"
-                    : "text-slate-200 hover:bg-white/10"
-                }`}
-              >
-                <Keyboard className="w-3.5 h-3.5" />
-                <span>{lang === "fr" ? "Par écrit" : "بالكتابة"}</span>
-              </button>
-            </div>
-
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
-              <button
-                type="button"
-                onClick={() => handleFocusModeChange("auto")}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap min-h-[36px] border transition-colors shrink-0 ${
-                  focusMode === "auto"
-                    ? "bg-emerald-600 border-emerald-400 text-white"
-                    : "bg-black/45 border-white/20 text-slate-100 hover:bg-black/65"
-                }`}
-              >
-                <Video className="w-3.5 h-3.5" />
-                <span>{lang === "fr" ? "Appel complet" : "اتصال شامل"}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleFocusModeChange("face")}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap min-h-[36px] border transition-colors shrink-0 ${
-                  focusMode === "face"
-                    ? "bg-emerald-600 border-emerald-400 text-white"
-                    : "bg-black/45 border-white/20 text-slate-100 hover:bg-black/65"
-                }`}
-              >
-                <ScanFace className="w-3.5 h-3.5" />
-                <span>
-                  {lang === "fr" ? "Reconnaître mon visage" : "التعرّف على الوجه"}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleFocusModeChange("decision")}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap min-h-[36px] border transition-colors shrink-0 ${
-                  focusMode === "decision"
-                    ? "bg-emerald-600 border-emerald-400 text-white"
-                    : "bg-black/45 border-white/20 text-slate-100 hover:bg-black/65"
-                }`}
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>
-                  {lang === "fr" ? "Meilleure solution" : "اختيار أحسن حل"}
-                </span>
-              </button>
-            </div>
+          <div className="mt-2 flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+            <button
+              type="button"
+              onClick={() => handleFocusModeChange("auto")}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-medium whitespace-nowrap min-h-[34px] border transition-colors shrink-0 ${
+                focusMode === "auto"
+                  ? "bg-emerald-600 border-emerald-400 text-white"
+                  : "bg-black/45 border-white/20 text-slate-100 hover:bg-black/65"
+              }`}
+            >
+              <Video className="w-3.5 h-3.5" />
+              <span>{lang === "fr" ? "Appel complet" : "اتصال شامل"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleFocusModeChange("face")}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-medium whitespace-nowrap min-h-[34px] border transition-colors shrink-0 ${
+                focusMode === "face"
+                  ? "bg-emerald-600 border-emerald-400 text-white"
+                  : "bg-black/45 border-white/20 text-slate-100 hover:bg-black/65"
+              }`}
+            >
+              <ScanFace className="w-3.5 h-3.5" />
+              <span>
+                {lang === "fr" ? "Mon visage" : "التعرّف على الوجه"}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleFocusModeChange("decision")}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-medium whitespace-nowrap min-h-[34px] border transition-colors shrink-0 ${
+                focusMode === "decision"
+                  ? "bg-emerald-600 border-emerald-400 text-white"
+                  : "bg-black/45 border-white/20 text-slate-100 hover:bg-black/65"
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>
+                {lang === "fr" ? "Meilleure solution" : "اختيار أحسن حل"}
+              </span>
+            </button>
           </div>
         </div>
 
@@ -1447,49 +1573,45 @@ export function VideoCallModal({
           </div>
           <span className="text-[11px] font-semibold text-white">AMIGO1</span>
           <span className="text-[10px] text-emerald-300 leading-tight">
-            {commChannel === "text"
+            {aiReplyMode === "voice"
               ? lang === "fr"
-                ? "Caméra + Écrit"
-                : "كاميرا + كتابة"
-              : transportMode === "live"
-                ? lang === "fr"
-                  ? "Voix & vidéo live"
-                  : "صوت وفيديو مباشر"
-                : lang === "fr"
-                  ? "Voix & caméra"
-                  : "صوت وكاميرا"}
+                ? "Répond par voix"
+                : "يرد بالصوت"
+              : lang === "fr"
+                ? "Répond par écrit"
+                : "يرد بالكتابة"}
           </span>
         </div>
 
-        {/* Bottom Scrim: Live Subtitles / Written Reply + Mobile Typing Box + Call Controls */}
-        <div className="absolute bottom-0 inset-x-0 z-20 p-3 sm:p-5 bg-gradient-to-t from-black/95 via-black/75 to-transparent space-y-2.5">
+        {/* Bottom Scrim: Written/Voice Subtitles + ALWAYS-VISIBLE Typing Input + Controls */}
+        <div className="absolute bottom-0 inset-x-0 z-20 p-3 sm:p-5 bg-gradient-to-t from-black/95 via-black/80 to-transparent space-y-2">
           {(liveAiSubtitle ||
             liveUserSubtitle ||
             visualObservation ||
             bestChoiceTitle ||
             recommendations.length > 0) && (
-            <div className="max-w-xl mx-auto rounded-2xl bg-slate-900/85 backdrop-blur-md border border-white/15 px-3.5 py-2.5 space-y-1.5">
+            <div className="max-w-xl mx-auto rounded-2xl bg-slate-900/85 backdrop-blur-md border border-white/15 px-3.5 py-2 space-y-1 max-h-36 overflow-y-auto">
               {visualObservation && (
                 <p className="text-[11px] text-emerald-300 flex items-center gap-1.5">
                   <Eye className="w-3.5 h-3.5 shrink-0" />
-                  <span className="line-clamp-2">{visualObservation}</span>
+                  <span>{visualObservation}</span>
                 </p>
               )}
               {liveUserSubtitle && (
-                <p className="text-xs text-slate-300 line-clamp-1">
+                <p className="text-xs text-slate-300">
                   {lang === "fr" ? "Vous : " : "أنت: "}
                   {liveUserSubtitle}
                 </p>
               )}
               {liveAiSubtitle && (
-                <p className="text-xs sm:text-sm text-white leading-relaxed line-clamp-4">
+                <p className="text-xs sm:text-sm text-white leading-relaxed">
                   {liveAiSubtitle}
                 </p>
               )}
               {bestChoiceTitle && (
                 <div className="lg:hidden pt-1 flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
                   <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{bestChoiceTitle}</span>
+                  <span>{bestChoiceTitle}</span>
                 </div>
               )}
               {recommendations.length > 0 && (
@@ -1505,7 +1627,7 @@ export function VideoCallModal({
                             : `اشرح لي هذا الخيار وهل هو الأفضل: ${rec}`
                         )
                       }
-                      className="text-start px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-[11px] text-slate-100 line-clamp-1"
+                      className="text-start px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-[11px] text-slate-100 line-clamp-1"
                     >
                       {rec}
                     </button>
@@ -1515,42 +1637,40 @@ export function VideoCallModal({
             </div>
           )}
 
-          {/* Mobile Typing Box when Customer Chose Text Communication */}
-          {commChannel === "text" && (
-            <form
-              onSubmit={handleSubmitText}
-              className="lg:hidden max-w-xl mx-auto flex items-center gap-2"
+          {/* Always-Available Typing Box on Mobile (Desktop also has right-hand input) */}
+          <form
+            onSubmit={handleSubmitText}
+            className="lg:hidden max-w-xl mx-auto flex items-center gap-2"
+          >
+            <input
+              ref={mobileTextInputRef}
+              type="text"
+              value={textDraft}
+              onChange={(e) => setTextDraft(e.target.value)}
+              placeholder={
+                lang === "fr"
+                  ? "Écrivez à AMIGO1 pendant l'appel..."
+                  : "اكتب لـ AMIGO1 هنا أثناء الاتصال المرئي..."
+              }
+              className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-900/95 backdrop-blur-md border border-white/25 text-xs sm:text-sm text-white placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 min-h-[44px]"
+            />
+            <button
+              type="submit"
+              disabled={!textDraft.trim() || turnBusy}
+              aria-label={lang === "fr" ? "Envoyer" : "إرسال"}
+              className="min-h-[44px] min-w-[44px] rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 flex items-center justify-center text-white shrink-0"
             >
-              <input
-                ref={mobileTextInputRef}
-                type="text"
-                value={textDraft}
-                onChange={(e) => setTextDraft(e.target.value)}
-                placeholder={
-                  lang === "fr"
-                    ? "Écrivez à AMIGO1 en montrant la caméra..."
-                    : "اكتب طلبك لـ AMIGO1 أثناء عرض الكاميرا..."
-                }
-                className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-900/95 backdrop-blur-md border border-blue-400/40 text-xs sm:text-sm text-white placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 min-h-[44px]"
-              />
-              <button
-                type="submit"
-                disabled={!textDraft.trim() || turnBusy}
-                aria-label={lang === "fr" ? "Envoyer" : "إرسال"}
-                className="min-h-[44px] min-w-[44px] rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 flex items-center justify-center text-white shrink-0"
-              >
-                {turnBusy ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Send className="w-4 h-4" />
-                )}
-              </button>
-            </form>
-          )}
+              {turnBusy ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Send className="w-4 h-4" />
+              )}
+            </button>
+          </form>
 
-          {/* Quick action bar: Voice turn (in HTTP Voice fallback) + Inspect Camera Now */}
+          {/* Voice turn button (when in HTTP Voice fallback) + Inspect Camera Now */}
           <div className="max-w-xl mx-auto flex flex-wrap items-center justify-center gap-2">
-            {commChannel === "voice" && transportMode === "turn" && (
+            {userInputMode === "voice" && transportMode === "turn" && (
               <button
                 type="button"
                 disabled={turnBusy}
@@ -1559,7 +1679,7 @@ export function VideoCallModal({
                     ? stopVoiceTurnRecording
                     : startVoiceTurnRecording
                 }
-                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold min-h-[44px] transition-colors ${
+                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold min-h-[40px] transition-colors ${
                   isHoldingVoiceTurn
                     ? "bg-rose-600 hover:bg-rose-500 text-white"
                     : "bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white"
@@ -1570,7 +1690,7 @@ export function VideoCallModal({
                   {isHoldingVoiceTurn
                     ? lang === "fr"
                       ? "Arrêter & envoyer"
-                      : "إيقاف وإرسال لأميغو"
+                      : "إيقاف وإرسال الصوت"
                     : lang === "fr"
                       ? "Parler à AMIGO1"
                       : "تحدث الآن بالصوت"}
@@ -1582,7 +1702,7 @@ export function VideoCallModal({
               type="button"
               disabled={turnBusy || !cameraReady}
               onClick={handleInspectNow}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 disabled:opacity-50 border border-white/20 text-xs font-medium text-white min-h-[44px]"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 disabled:opacity-50 border border-white/20 text-xs font-medium text-white min-h-[40px]"
             >
               {turnBusy ? (
                 <Loader2 className="w-4 h-4 animate-spin shrink-0" />
@@ -1598,7 +1718,7 @@ export function VideoCallModal({
           </div>
 
           {/* WhatsApp-Style Main Bottom Control Buttons */}
-          <div className="flex items-center justify-center gap-3 sm:gap-5 pt-1 pb-safe">
+          <div className="flex items-center justify-center gap-3 sm:gap-4 pt-0.5 pb-safe">
             <button
               type="button"
               onClick={() => void handleFlipCamera()}
@@ -1608,7 +1728,7 @@ export function VideoCallModal({
                   ? "Changer de caméra"
                   : "تبديل الكاميرا (أمامية/خلفية)"
               }
-              className="w-12 h-12 sm:w-13 sm:h-13 rounded-full bg-white/15 hover:bg-white/25 border border-white/20 flex items-center justify-center transition-colors backdrop-blur-sm"
+              className="w-12 h-12 rounded-full bg-white/15 hover:bg-white/25 border border-white/20 flex items-center justify-center transition-colors backdrop-blur-sm"
             >
               <SwitchCamera className="w-5 h-5 text-white" />
             </button>
@@ -1625,7 +1745,7 @@ export function VideoCallModal({
                     ? "Allumer la caméra"
                     : "تشغيل الكاميرا"
               }
-              className={`w-12 h-12 sm:w-13 sm:h-13 rounded-full border flex items-center justify-center transition-colors backdrop-blur-sm ${
+              className={`w-12 h-12 rounded-full border flex items-center justify-center transition-colors backdrop-blur-sm ${
                 cameraOn
                   ? "bg-white/15 hover:bg-white/25 border-white/20 text-white"
                   : "bg-white text-slate-900 border-white"
@@ -1638,68 +1758,85 @@ export function VideoCallModal({
               )}
             </button>
 
-            {commChannel === "voice" && (
-              <button
-                type="button"
-                onClick={() => setMicMuted((prev) => !prev)}
-                aria-label={
-                  micMuted
+            <button
+              type="button"
+              onClick={() => {
+                if (userInputMode === "text") {
+                  void handleChangeUserInputMode("voice");
+                } else {
+                  setMicMuted((prev) => !prev);
+                }
+              }}
+              aria-label={
+                userInputMode === "text" || micMuted
+                  ? lang === "fr"
+                    ? "Activer le micro"
+                    : "فتح الميكروفون للتحدث"
+                  : lang === "fr"
+                    ? "Couper le micro"
+                    : "كتم الميكروفون"
+              }
+              title={
+                userInputMode === "text"
+                  ? lang === "fr"
+                    ? "Passer au micro"
+                    : "التبديل إلى التحدث بالصوت"
+                  : micMuted
                     ? lang === "fr"
                       ? "Activer le micro"
                       : "فتح الميكروفون"
                     : lang === "fr"
                       ? "Couper le micro"
                       : "كتم الميكروفون"
-                }
-                className={`w-12 h-12 sm:w-13 sm:h-13 rounded-full border flex items-center justify-center transition-colors backdrop-blur-sm ${
-                  !micMuted
-                    ? "bg-white/15 hover:bg-white/25 border-white/20 text-white"
-                    : "bg-white text-slate-900 border-white"
-                }`}
-              >
-                {micMuted ? (
-                  <MicOff className="w-5 h-5" />
-                ) : (
-                  <Mic className="w-5 h-5" />
-                )}
-              </button>
-            )}
+              }
+              className={`w-12 h-12 rounded-full border flex items-center justify-center transition-colors backdrop-blur-sm ${
+                userInputMode === "voice" && !micMuted
+                  ? "bg-white/15 hover:bg-white/25 border-white/20 text-white"
+                  : "bg-white text-slate-900 border-white"
+              }`}
+            >
+              {userInputMode === "text" || micMuted ? (
+                <MicOff className="w-5 h-5" />
+              ) : (
+                <Mic className="w-5 h-5" />
+              )}
+            </button>
 
             <button
               type="button"
               onClick={() =>
-                void switchChannelMidCall(
-                  commChannel === "voice" ? "text" : "voice"
+                handleChangeAiReplyMode(
+                  aiReplyMode === "voice" ? "text" : "voice"
                 )
               }
               aria-label={
-                commChannel === "voice"
+                aiReplyMode === "voice"
                   ? lang === "fr"
-                    ? "Passer à l'écrit"
-                    : "التحويل إلى الكتابة"
+                    ? "Passer la réponse d'AMIGO1 à l'écrit"
+                    : "جعل رد AMIGO1 كتابةً فقط"
                   : lang === "fr"
-                    ? "Passer à la voix"
-                    : "التحويل إلى الصوت"
+                    ? "Activer la réponse vocale d'AMIGO1"
+                    : "جعل رد AMIGO1 بالصوت"
               }
               title={
-                commChannel === "voice"
+                aiReplyMode === "voice"
                   ? lang === "fr"
-                    ? "Passer à l'écrit"
-                    : "التبديل إلى التواصل بالكتابة"
+                    ? "AMIGO1 répond par voix (cliquer pour écrit)"
+                    : "رد AMIGO1: صوتي (اضغط للكتابي)"
                   : lang === "fr"
-                    ? "Passer à la voix"
-                    : "التبديل إلى التواصل بالصوت"
+                    ? "AMIGO1 répond par écrit (cliquer pour voix)"
+                    : "رد AMIGO1: كتابي (اضغط للصوتي)"
               }
-              className={`w-12 h-12 sm:w-13 sm:h-13 rounded-full border flex items-center justify-center transition-colors backdrop-blur-sm ${
-                commChannel === "text"
-                  ? "bg-blue-600 border-blue-400 text-white"
-                  : "bg-white/15 hover:bg-white/25 border-white/20 text-white"
+              className={`w-12 h-12 rounded-full border flex items-center justify-center transition-colors backdrop-blur-sm ${
+                aiReplyMode === "voice" && !speakerMuted
+                  ? "bg-white/15 hover:bg-white/25 border-white/20 text-white"
+                  : "bg-blue-600 border-blue-400 text-white"
               }`}
             >
-              {commChannel === "voice" ? (
-                <Keyboard className="w-5 h-5" />
+              {aiReplyMode === "voice" && !speakerMuted ? (
+                <Volume2 className="w-5 h-5" />
               ) : (
-                <Mic className="w-5 h-5" />
+                <VolumeX className="w-5 h-5" />
               )}
             </button>
 
@@ -1724,18 +1861,15 @@ export function VideoCallModal({
               {lang === "fr" ? "Analyse & Choix en direct" : "الملاحظات واختيار الحل"}
             </h3>
             <p className="text-xs text-slate-400">
-              {commChannel === "text"
-                ? lang === "fr"
-                  ? "Mode Vidéo + Écrit silencieux"
-                  : "تواصل مرئي بالكتابة بدون صوت"
-                : transportMode === "live"
-                  ? lang === "fr"
-                    ? "Mode Voix & Vidéo Live"
-                    : "اتصال مرئي مباشر بالصوت"
-                  : lang === "fr"
-                    ? "Mode Voix & Caméra"
-                    : "رؤية بالكاميرا ورد صوتي"}
+              {statusText}
             </p>
+            {chatHistory && chatHistory.length > 0 && (
+              <p className="text-[11px] text-emerald-300 mt-1">
+                {lang === "fr"
+                  ? `Mémoire synchronisée avec la discussion (${chatHistory.length} messages)`
+                  : `متصل بذاكرة المحادثة العادية السابقة (${chatHistory.length} رسالة)`}
+              </p>
+            )}
           </div>
         </div>
 
@@ -1792,13 +1926,9 @@ export function VideoCallModal({
             </p>
             {dialogue.length === 0 ? (
               <p className="text-xs text-slate-500 leading-relaxed">
-                {commChannel === "text"
-                  ? lang === "fr"
-                    ? "Écrivez votre message ci-dessous pendant que la caméra est ouverte."
-                    : "اكتب رسالتك بالأسفل أثناء فتح الكاميرا وسيرد عليك AMIGO1 كتابياً."
-                  : lang === "fr"
-                    ? "Parlez à voix haute ou montrez un produit à la caméra. AMIGO1 observe et vous répond directement."
-                    : "تحدث مع AMIGO1 أو وجّه الكاميرا نحو وجهك أو نحو ما تريد شراءه أو حله وسيرد عليك مباشرة."}
+                {lang === "fr"
+                  ? "Parlez ou écrivez ci-dessous pendant que AMIGO1 observe votre caméra."
+                  : "تحدث بالصوت أو اكتب في الخانة بالأسفل بينما يرى AMIGO1 كاميرتك."}
               </p>
             ) : (
               dialogue.map((entry) => (
@@ -1834,16 +1964,16 @@ export function VideoCallModal({
             onChange={(e) => setTextDraft(e.target.value)}
             placeholder={
               lang === "fr"
-                ? "Écrire pendant l'appel..."
-                : "اكتب سؤالاً أثناء المكالمة..."
+                ? "Écrire à AMIGO1..."
+                : "اكتب لـ AMIGO1 أثناء الاتصال..."
             }
-            className="flex-1 px-3 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 min-h-[44px]"
+            className="flex-1 px-3 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 min-h-[44px]"
           />
           <button
             type="submit"
             disabled={!textDraft.trim() || turnBusy}
             aria-label={lang === "fr" ? "Envoyer" : "إرسال"}
-            className="min-h-[44px] min-w-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 flex items-center justify-center text-white shrink-0"
+            className="min-h-[44px] min-w-[44px] rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 flex items-center justify-center text-white shrink-0"
           >
             <Send className="w-4 h-4" />
           </button>

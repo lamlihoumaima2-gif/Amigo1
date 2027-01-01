@@ -460,56 +460,86 @@ export function ChatParamsModal({
               </div>
             ) : (
               <div className="divide-y divide-slate-100">
-                {savedSummaries.map((item) => (
-                  <div key={item.id} className="py-3 space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="text-sm font-bold text-slate-900 truncate">
-                          {item.title}
-                        </p>
-                        <p className="text-[11px] text-slate-500">{item.date}</p>
+                {savedSummaries.map((item) => {
+                  const fullSummaryText = [
+                    item.title,
+                    "",
+                    item.summary,
+                    ...(item.keyPoints && item.keyPoints.length > 0
+                      ? [
+                          "",
+                          isFr ? "Points clés :" : "أهم النقاط:",
+                          ...item.keyPoints.map((pt) => `• ${pt}`),
+                        ]
+                      : []),
+                  ].join("\n");
+                  return (
+                    <div key={item.id} className="py-3 space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="text-sm font-bold text-slate-900 truncate">
+                              {item.title}
+                            </p>
+                            {item.closedByAmigo && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-semibold shrink-0">
+                                {isFr ? "Clôture AMIGO1" : "إغلاق AMIGO1"}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-slate-500">{item.date}</p>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleCopyText(fullSummaryText, item.id)}
+                            aria-label={isFr ? "Copier" : "نسخ"}
+                            className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg"
+                          >
+                            {copiedId === item.id ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              downloadTextFile(
+                                `amigo1-summary-${item.date}.txt`,
+                                fullSummaryText
+                              )
+                            }
+                            aria-label={isFr ? "Télécharger" : "تنزيل"}
+                            className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteSummary(item.id)}
+                            aria-label={isFr ? "Supprimer" : "حذف"}
+                            className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleCopyText(item.summary, item.id)}
-                          aria-label={isFr ? "Copier" : "نسخ"}
-                          className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg"
-                        >
-                          {copiedId === item.id ? (
-                            <Check className="w-3.5 h-3.5 text-emerald-600" />
-                          ) : (
-                            <Copy className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            downloadTextFile(
-                              `amigo1-summary-${item.date}.txt`,
-                              `${item.title}\n\n${item.summary}`
-                            )
-                          }
-                          aria-label={isFr ? "Télécharger" : "تنزيل"}
-                          className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteSummary(item.id)}
-                          aria-label={isFr ? "Supprimer" : "حذف"}
-                          className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                      <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">
+                        {item.summary}
+                      </p>
+                      {item.keyPoints && item.keyPoints.length > 0 && (
+                        <ul className="space-y-1 pt-1 ps-3 border-s-2 border-indigo-200 text-xs text-slate-700">
+                          {item.keyPoints.map((pt, idx) => (
+                            <li key={`${item.id}-kp-${idx}`} className="leading-relaxed">
+                              • {pt}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                     </div>
-                    <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">
-                      {item.summary}
-                    </p>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

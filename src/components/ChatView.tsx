@@ -6,7 +6,9 @@ import {
   type KeyboardEvent,
 } from "react";
 import {
+  Archive,
   ArrowUpRight,
+  BookmarkPlus,
   Bot,
   Check,
   Copy,
@@ -20,12 +22,17 @@ import {
   Paperclip,
   RotateCcw,
   Send,
+  ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Square,
+  SwitchCamera,
   Video,
   Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
+import { fetchAmigoTtsAudio } from "../services/amigoAgent";
 import type {
   ActiveBrainState,
   AppCopy,
@@ -40,6 +47,7 @@ import {
   formatBytes,
   formatDuration,
   pickSupportedAudioMimeType,
+  prepareCameraSnapshotAttachment,
   prepareFileAttachment,
   prepareRecordedVoice,
   type PreparedAttachment,
@@ -50,6 +58,7 @@ interface ChatViewProps {
   messages: ChatMessage[];
   input: string;
   loading: boolean;
+  closingSession?: boolean;
   copy: AppCopy;
   useWebSearch: boolean;
   activeBrain: ActiveBrainState | null;
@@ -61,6 +70,12 @@ interface ChatViewProps {
   onToggleWebSearch: () => void;
   onInputChange: (val: string) => void;
   onSend: (overrideText?: string, attachments?: PreparedAttachment[]) => void;
+  onSupervisorCommand: (commandText: string) => Promise<void> | void;
+  onCloseSession: () => Promise<void> | void;
+  onApproveCloseoutRule?: (
+    msgId: string,
+    rule: { title: string; rule: string }
+  ) => void;
   onApproveBrainSwitch: (
     errorMsgId: string,
     target: BrainSwitchSuggestion
@@ -68,6 +83,13 @@ interface ChatViewProps {
   onClearChat: () => void;
   onOpenAction: (action: ExecutedAction) => void;
   onOpenVideoCall: () => void;
+}
+
+const DIRECT_AMIGO_PREFIX_RE =
+  /^(?:يا\s*[أا]ميجو\b|[أا]ميجو\s*[:،]|@amigo\b|amigo\s*[:،])/i;
+
+function isDirectAmigoOrder(text: string): boolean {
+  return DIRECT_AMIGO_PREFIX_RE.test(text.trim());
 }
 
 function isSafeUrl(raw: string): boolean {
@@ -89,6 +111,7 @@ export function ChatView({
   messages,
   input,
   loading,
+  closingSession = false,
   copy,
   useWebSearch,
   activeBrain,
@@ -100,6 +123,9 @@ export function ChatView({
   onToggleWebSearch,
   onInputChange,
   onSend,
+  onSupervisorCommand,
+  onCloseSession,
+  onApproveCloseoutRule,
   onApproveBrainSwitch,
   onClearChat,
   onOpenAction,
@@ -116,12 +142,24 @@ export function ChatView({
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [screenVisionActive, setScreenVisionActive] = useState(false);
+  const [supervisorMode, setSupervisorMode] = useState(false);
+
+  // Merged Live Camera directly inside Normal Chat
+  const [inlineCameraOpen, setInlineCameraOpen] = useState(false);
+  const [inlineCameraReady, setInlineCameraReady] = useState(false);
+  const [inlineCameraFacing, setInlineCameraFacing] = useState<"user" | "environment">("user");
+  const [inlineCameraError, setInlineCameraError] = useState<string | null>(null);
+  const [inlineVoiceReply, setInlineVoiceReply] = useState(false);
+
+  const inlineVideoRef = useRef<HTMLVideoElement | null>(null);
+  const inlineStreamRef = useRef<MediaStream | null>(null);
+  const inlineTtsAudioRef = useRef<HTMLAudioElement | null>(null);
+  const lastSpokenMessageIdRef = useRef<string | null>(null);
 
   const toggleScreenVision = () => {
     const next = !screenVisionActive;
     setScreenVisionActive(next);
     if (next) {
-      // Prompt user or simulate capture/connection notice
       const noticeText =
         lang === "fr"
           ? "[Vision d'écran active : AMIGO1 est prêt à recevoir vos captures d'écran et analyses visuelles instantanées.]"
@@ -129,6 +167,157 @@ export function ChatView({
       onInputChange(noticeText);
     }
   };
+
+  const stopInlineVoiceAudio = () => {
+    if (inlineTtsAudioRef.current) {
+      try {
+        inlineTtsAudioRef.current.pause();
+        inlineTtsAudioRef.current.src = "";
+      } catch {
+        // ignore
+      }
+      inlineTtsAudioRef.current = null;
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const stopInlineCamera = () => {
+    if (inlineStreamRef.current) {
+      inlineStreamRef.current.getTracks().forEach((t) => t.stop());
+      inlineStreamRef.current = null;
+    }
+    if (inlineVideoRef.current) {
+      inlineVideoRef.current.srcObject = null;
+    }
+    setInlineCameraReady(false);
+    setInlineCameraOpen(false);
+    setInlineCameraError(null);
+    stopInlineVoiceAudio();
+  };
+
+  const startInlineCamera = async (targetFacing: "user" | "environment" = inlineCameraFacing) => {
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setInlineCameraOpen(true);
+      setInlineCameraReady(false);
+      setInlineCameraError(
+        lang === "fr"
+          ? "La caméra n'est pas prise en charge par ce navigateur."
+          : "الكاميرا غير مدعومة في هذا المتصفح."
+      );
+      return;
+    }
+    if (inlineStreamRef.current) {
+      inlineStreamRef.current.getTracks().forEach((t) => t.stop());
+      inlineStreamRef.current = null;
+    }
+    setInlineCameraOpen(true);
+    setInlineCameraReady(false);
+    setInlineCameraError(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { ideal: targetFacing },
+          width: { ideal: 720 },
+          height: { ideal: 960 },
+        },
+        audio: false,
+      });
+      inlineStreamRef.current = stream;
+      if (inlineVideoRef.current) {
+        inlineVideoRef.current.srcObject = stream;
+        await inlineVideoRef.current.play().catch(() => {});
+      }
+      setInlineCameraReady(true);
+    } catch {
+      setInlineCameraReady(false);
+      setInlineCameraError(
+        lang === "fr"
+          ? "Impossible d'accéder à la caméra. Vérifiez les permissions du navigateur."
+          : "تعذّر فتح الكاميرا. يرجى السماح بصلاحية الكاميرا من إعدادات المتصفح."
+      );
+    }
+  };
+
+  const toggleInlineCamera = () => {
+    if (inlineCameraOpen) {
+      stopInlineCamera();
+    } else {
+      void startInlineCamera(inlineCameraFacing);
+    }
+  };
+
+  const handleFlipInlineCamera = () => {
+    const nextFacing = inlineCameraFacing === "user" ? "environment" : "user";
+    setInlineCameraFacing(nextFacing);
+    void startInlineCamera(nextFacing);
+  };
+
+  const handleOpenFullVideoCall = () => {
+    stopInlineCamera();
+    onOpenVideoCall();
+  };
+
+  useEffect(() => {
+    if (inlineCameraOpen && inlineStreamRef.current && inlineVideoRef.current) {
+      if (inlineVideoRef.current.srcObject !== inlineStreamRef.current) {
+        inlineVideoRef.current.srcObject = inlineStreamRef.current;
+      }
+      void inlineVideoRef.current.play().catch(() => {});
+    }
+  }, [inlineCameraOpen, inlineCameraReady]);
+
+  useEffect(() => {
+    if (!inlineVoiceReply || !inlineCameraOpen) return;
+    const latest = messages[messages.length - 1];
+    if (
+      !latest ||
+      latest.sender !== "ai" ||
+      latest.isError ||
+      latest.id.startsWith("welcome-") ||
+      latest.id === lastSpokenMessageIdRef.current
+    ) {
+      return;
+    }
+    const textToSpeak = latest.text.trim().slice(0, 500);
+    if (!textToSpeak) return;
+    lastSpokenMessageIdRef.current = latest.id;
+
+    let cancelled = false;
+    void (async () => {
+      stopInlineVoiceAudio();
+      const audioBase64 = await fetchAmigoTtsAudio(textToSpeak, lang);
+      if (cancelled) return;
+      if (audioBase64) {
+        try {
+          const audio = new Audio(`data:audio/wav;base64,${audioBase64}`);
+          inlineTtsAudioRef.current = audio;
+          await audio.play();
+          return;
+        } catch {
+          // fall back to speechSynthesis
+        }
+      }
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        try {
+          const utter = new SpeechSynthesisUtterance(textToSpeak);
+          utter.lang = lang === "fr" ? "fr-FR" : "ar-SA";
+          window.speechSynthesis.speak(utter);
+        } catch {
+          // ignore
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [inlineCameraOpen, inlineVoiceReply, lang, messages]);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -169,6 +358,11 @@ export function ChatView({
         }
       }
       stopRecordingTimerAndStream();
+      if (inlineStreamRef.current) {
+        inlineStreamRef.current.getTracks().forEach((t) => t.stop());
+        inlineStreamRef.current = null;
+      }
+      stopInlineVoiceAudio();
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
         copyTimerRef.current = null;
@@ -217,14 +411,68 @@ export function ChatView({
   const canSend =
     (input.trim().length > 0 || stagedAttachments.length > 0) &&
     !loading &&
+    !closingSession &&
     !isRecording;
+
+  const hasUserMessages = messages.some((m) => m.sender === "user");
+  const isSupervisorRouting =
+    supervisorMode ||
+    (stagedAttachments.length === 0 && isDirectAmigoOrder(input));
 
   const triggerSend = () => {
     if (!canSend) return;
-    const toSend = stagedAttachments;
+    const trimmed = input.trim();
+    if (
+      trimmed.length > 0 &&
+      stagedAttachments.length === 0 &&
+      (supervisorMode || isDirectAmigoOrder(trimmed))
+    ) {
+      onInputChange("");
+      void onSupervisorCommand(trimmed);
+      return;
+    }
+    let toSend = [...stagedAttachments];
+    if (
+      inlineCameraOpen &&
+      inlineCameraReady &&
+      toSend.length < MAX_ATTACHMENTS_PER_MESSAGE
+    ) {
+      const camSnap = prepareCameraSnapshotAttachment(
+        inlineVideoRef.current,
+        lang === "fr" ? "camera-en-direct" : "لقطة-الكاميرا"
+      );
+      if (camSnap) {
+        toSend = [...toSend, camSnap];
+      }
+    }
     setStagedAttachments([]);
     setAttachmentError(null);
     onSend(undefined, toSend.length > 0 ? toSend : undefined);
+  };
+
+  const handleSupervisorChip = (commandText: string) => {
+    if (loading || closingSession) return;
+    void onSupervisorCommand(commandText);
+  };
+
+  const handleInlineCameraLookNow = () => {
+    if (loading || !inlineCameraOpen || !inlineCameraReady) return;
+    const camSnap = prepareCameraSnapshotAttachment(
+      inlineVideoRef.current,
+      lang === "fr" ? "camera-en-direct" : "لقطة-الكاميرا"
+    );
+    if (!camSnap) return;
+    const promptText =
+      input.trim() ||
+      (lang === "fr"
+        ? "Regarde ce que je te montre à la caméra maintenant et continue notre conversation."
+        : "انظر الآن إلى ما أريه لك بالكاميرا وتابع محادثتنا معي.");
+    if (input.trim()) {
+      onInputChange("");
+    }
+    onSend(promptText, [...stagedAttachments, camSnap].slice(0, MAX_ATTACHMENTS_PER_MESSAGE));
+    setStagedAttachments([]);
+    setAttachmentError(null);
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -430,13 +678,28 @@ export function ChatView({
           )}
           <button
             type="button"
-            onClick={onOpenVideoCall}
+            onClick={handleOpenFullVideoCall}
             aria-label={copy.videoCallBtn}
             title={copy.videoCallDesc}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors min-h-[40px] whitespace-nowrap shrink-0 shadow-sm"
           >
             <Video className="w-4 h-4 shrink-0" />
             <span className="hidden sm:inline">{copy.videoCallBtn}</span>
+          </button>
+          <button
+            type="button"
+            disabled={loading || closingSession || !hasUserMessages}
+            onClick={() => void onCloseSession()}
+            aria-label={copy.closeSessionBtn}
+            title={copy.closeSessionTitle}
+            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-45 border border-indigo-200 rounded-lg transition-colors min-h-[40px] whitespace-nowrap shrink-0"
+          >
+            {closingSession ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+            ) : (
+              <Archive className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span className="hidden sm:inline">{copy.closeSessionBtn}</span>
           </button>
           <button
             type="button"
@@ -451,6 +714,126 @@ export function ChatView({
         </div>
       </div>
 
+      {/* Merged Inline Live Camera Dock inside Normal Chat */}
+      {inlineCameraOpen && (
+        <div className="px-4 sm:px-6 py-2.5 bg-slate-900 text-white border-b border-slate-700 shrink-0">
+          <div className="max-w-3xl mx-auto flex flex-col sm:flex-row sm:items-center gap-3">
+            <div className="flex items-center gap-3 min-w-0 flex-1">
+              <div className="relative w-28 h-20 sm:w-32 sm:h-24 rounded-xl overflow-hidden bg-slate-800 border border-white/20 shrink-0 flex items-center justify-center">
+                <video
+                  ref={inlineVideoRef}
+                  autoPlay
+                  playsInline
+                  muted
+                  className={`w-full h-full object-cover ${
+                    inlineCameraFacing === "user" ? "-scale-x-100" : ""
+                  } ${inlineCameraReady ? "opacity-100" : "opacity-0"}`}
+                />
+                {!inlineCameraReady && (
+                  <div className="absolute inset-0 flex items-center justify-center text-slate-300 text-[11px] px-2 text-center">
+                    {inlineCameraError ? (
+                      <X className="w-5 h-5 text-rose-400" />
+                    ) : (
+                      <Loader2 className="w-4 h-4 animate-spin text-emerald-400" />
+                    )}
+                  </div>
+                )}
+                {inlineCameraReady && (
+                  <span className="absolute top-1.5 start-1.5 px-1.5 py-0.5 rounded bg-emerald-600/90 text-[10px] font-bold text-white">
+                    {lang === "fr" ? "DIRECT" : "مباشر"}
+                  </span>
+                )}
+              </div>
+
+              <div className="min-w-0 flex-1 space-y-1">
+                <p className="text-xs font-bold text-emerald-300">
+                  {copy.cameraInChatActive}
+                </p>
+                {inlineCameraError ? (
+                  <p className="text-[11px] text-rose-300 leading-snug">
+                    {inlineCameraError}
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-slate-300 leading-snug">
+                    {lang === "fr"
+                      ? "AMIGO1 voit votre caméra et garde toute la conversation ci-dessous en mémoire."
+                      : "يرى AMIGO1 كاميرتك تلقائياً مع كل رسالة أو صوت ترسله، مع تذكّر كامل المحادثة السابقة."}
+                  </p>
+                )}
+                {activeBrain?.provider === "Groq" && (
+                  <button
+                    type="button"
+                    onClick={onOpenBrainPicker}
+                    className="text-[11px] text-amber-300 hover:text-amber-200 underline text-start"
+                  >
+                    {lang === "fr"
+                      ? "Groq ne lit pas la caméra : choisissez un cerveau Gemini ici."
+                      : "عقل Groq الحالي نصّي فقط: اضغط هنا لاختيار عقل Gemini ليرى الكاميرا."}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                disabled={loading || !inlineCameraReady}
+                onClick={handleInlineCameraLookNow}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold min-h-[36px]"
+              >
+                <Eye className="w-3.5 h-3.5 shrink-0" />
+                <span>{copy.cameraLookNowBtn}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleFlipInlineCamera}
+                aria-label={lang === "fr" ? "Changer caméra" : "تبديل الكاميرا"}
+                title={lang === "fr" ? "Changer caméra" : "تبديل الكاميرا"}
+                className="inline-flex items-center justify-center p-2 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-white min-h-[36px] min-w-[36px]"
+              >
+                <SwitchCamera className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setInlineVoiceReply((prev) => !prev)}
+                aria-pressed={inlineVoiceReply}
+                title={copy.cameraVoiceReplyBtn}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-medium min-h-[36px] ${
+                  inlineVoiceReply
+                    ? "bg-blue-600 border-blue-400 text-white"
+                    : "bg-white/10 border-white/15 text-slate-200 hover:bg-white/20"
+                }`}
+              >
+                {inlineVoiceReply ? (
+                  <Volume2 className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <VolumeX className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className="hidden sm:inline">{copy.cameraVoiceReplyBtn}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenFullVideoCall}
+                title={copy.videoCallBtn}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-white text-xs font-medium min-h-[36px]"
+              >
+                <Video className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                <span className="hidden md:inline">{copy.videoCallBtn}</span>
+              </button>
+              <button
+                type="button"
+                onClick={stopInlineCamera}
+                aria-label={copy.close}
+                title={copy.close}
+                className="inline-flex items-center justify-center p-2 rounded-lg bg-rose-600/80 hover:bg-rose-600 text-white min-h-[36px] min-w-[36px]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Message List */}
       <div
         ref={scrollRef}
@@ -459,25 +842,53 @@ export function ChatView({
         <div className="max-w-3xl mx-auto space-y-4">
           {messages.map((msg) => {
             const isUser = msg.sender === "user";
+            const isSup = Boolean(msg.isSupervisor);
+            const isCloseout = Boolean(msg.isSessionCloseout);
+            const bubbleTheme = isUser
+              ? isSup
+                ? "bg-indigo-700 text-white border border-indigo-500"
+                : "bg-blue-700 text-white"
+              : msg.isError
+                ? "bg-red-50 text-red-800 border border-red-200"
+                : isCloseout
+                  ? "bg-indigo-50/80 text-slate-900 border-2 border-indigo-200"
+                  : isSup
+                    ? "bg-amber-50/70 text-slate-900 border border-amber-300"
+                    : "bg-white text-slate-900 border border-slate-200";
             return (
               <div
                 key={msg.id}
                 className={`flex ${isUser ? "justify-end" : "justify-start"}`}
               >
                 <div
-                  className={`max-w-[88%] sm:max-w-[78%] rounded-2xl px-4 py-3 space-y-2.5 ${
-                    isUser
-                      ? "bg-blue-700 text-white"
-                      : msg.isError
-                        ? "bg-red-50 text-red-800 border border-red-200"
-                        : "bg-white text-slate-900 border border-slate-200"
-                  }`}
+                  className={`max-w-[88%] sm:max-w-[78%] rounded-2xl px-4 py-3 space-y-2.5 ${bubbleTheme}`}
                 >
                   <div className="flex items-center justify-between gap-3 text-[11px]">
-                    <span className="font-medium flex items-center gap-1.5 min-w-0 opacity-75">
-                      {!isUser && <Bot className="w-3.5 h-3.5 shrink-0" />}
-                      <span className="truncate">
-                        {isUser ? "—" : copy.brand}
+                    <span className="font-medium flex items-center gap-1.5 min-w-0 opacity-85">
+                      {!isUser &&
+                        (isSup || isCloseout ? (
+                          <ShieldCheck
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              isCloseout ? "text-indigo-700" : "text-amber-700"
+                            }`}
+                          />
+                        ) : (
+                          <Bot className="w-3.5 h-3.5 shrink-0" />
+                        ))}
+                      <span className="truncate font-semibold">
+                        {isUser
+                          ? isSup
+                            ? lang === "fr"
+                              ? "Ordre → AMIGO1"
+                              : "أمر → AMIGO1"
+                            : "—"
+                          : isCloseout
+                            ? copy.closeSessionTitle
+                            : isSup
+                              ? lang === "fr"
+                                ? "AMIGO1 · Superviseur & Mémoire"
+                                : "AMIGO1 · المراقب ومدير الذاكرة"
+                              : copy.brand}
                       </span>
                       {(msg.modelLabel || msg.modelProvider) && !isUser && (
                         <span
@@ -605,9 +1016,105 @@ export function ChatView({
                     </div>
                   )}
 
+                  {msg.isSessionCloseout && msg.closeoutTitle && (
+                    <div className="text-sm font-bold text-indigo-950">
+                      {msg.closeoutTitle}
+                    </div>
+                  )}
+
                   {msg.text.trim().length > 0 && (
                     <div className="text-sm leading-relaxed whitespace-pre-wrap break-words">
                       {msg.text}
+                    </div>
+                  )}
+
+                  {msg.isSessionCloseout && (
+                    <div className="space-y-2.5 pt-2 border-t border-indigo-200/80">
+                      {msg.closeoutKeyPoints &&
+                        msg.closeoutKeyPoints.length > 0 && (
+                          <div className="space-y-1">
+                            <p className="text-[11px] font-bold text-indigo-900">
+                              {lang === "fr"
+                                ? "Points enregistrés dans l'archive :"
+                                : "النقاط المسجلة في الأرشيف:"}
+                            </p>
+                            <ul className="space-y-1 ps-3 border-s-2 border-indigo-300 text-xs text-slate-800">
+                              {msg.closeoutKeyPoints.map((pt, idx) => (
+                                <li
+                                  key={`${msg.id}-kp-${idx}`}
+                                  className="leading-relaxed"
+                                >
+                                  • {pt}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                      {msg.closeoutSuggestedRule && (
+                        <div className="rounded-xl bg-white/90 border border-indigo-200 p-2.5 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold text-indigo-900">
+                              {lang === "fr"
+                                ? `Règle proposée : ${msg.closeoutSuggestedRule.title}`
+                                : `قاعدة اتفاق مقترحة: ${msg.closeoutSuggestedRule.title}`}
+                            </span>
+                            {msg.closeoutSuggestedRule.saved ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                                <Check className="w-3.5 h-3.5" />
+                                <span>
+                                  {lang === "fr"
+                                    ? "Enregistrée"
+                                    : "تم الحفظ"}
+                                </span>
+                              </span>
+                            ) : (
+                              onApproveCloseoutRule && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onApproveCloseoutRule(msg.id, {
+                                      title: msg.closeoutSuggestedRule!.title,
+                                      rule: msg.closeoutSuggestedRule!.rule,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white text-[11px] font-semibold transition-colors"
+                                >
+                                  <BookmarkPlus className="w-3 h-3" />
+                                  <span>
+                                    {lang === "fr"
+                                      ? "Enregistrer"
+                                      : "حفظ في القواعد"}
+                                  </span>
+                                </button>
+                              )
+                            )}
+                          </div>
+                          <p className="text-xs text-slate-700">
+                            {msg.closeoutSuggestedRule.rule}
+                          </p>
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <span className="text-[11px] text-indigo-800">
+                          {lang === "fr"
+                            ? "Session archivée dans les paramètres de discussion."
+                            : "تم حفظ نسخة الجلسة والتلخيص في سجل المحادثات."}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={onClearChat}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-indigo-100 border border-indigo-200 text-indigo-900 text-xs font-semibold transition-colors"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>
+                            {lang === "fr"
+                              ? "Nouvelle session"
+                              : "بدء جلسة جديدة"}
+                          </span>
+                        </button>
+                      </div>
                     </div>
                   )}
 
@@ -895,28 +1402,89 @@ export function ChatView({
             </div>
           )}
 
+          {(supervisorMode || isSupervisorRouting) && (
+            <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900">
+                  <ShieldCheck className="w-4 h-4 text-amber-700 shrink-0" />
+                  <span>
+                    {lang === "fr"
+                      ? "Canal direct AMIGO1 (Superviseur & Mémoire) — le cerveau actif n'est pas interrompu"
+                      : "قناة AMIGO1 المباشرة (المراقب ومدير الذاكرة) — لن ينقطع نقاشك مع العقل النشط"}
+                  </span>
+                </div>
+                {supervisorMode && (
+                  <button
+                    type="button"
+                    onClick={() => setSupervisorMode(false)}
+                    aria-label={copy.close}
+                    className="p-1 rounded hover:bg-amber-100 text-amber-800 shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  lang === "fr"
+                    ? "Enregistre la dernière idée comme compétence"
+                    : "احفظ آخر معلومة كمهارة جديدة",
+                  lang === "fr"
+                    ? "Enregistre cette décision dans les règles d'accord"
+                    : "سجّل هذا القرار في قواعد الاتفاق",
+                  lang === "fr"
+                    ? "Sauvegarde ceci comme commande rapide"
+                    : "احفظ هذا كأمر سريع جاهز",
+                ].map((chipText) => (
+                  <button
+                    key={chipText}
+                    type="button"
+                    disabled={loading || closingSession}
+                    onClick={() => handleSupervisorChip(chipText)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-[11px] font-semibold text-amber-950 disabled:opacity-50 transition-colors"
+                  >
+                    <Sparkles className="w-3 h-3 text-amber-600 shrink-0" />
+                    <span>{chipText}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="flex items-end gap-2">
             <textarea
               rows={1}
               value={input}
               onChange={(e) => onInputChange(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder={copy.chatPlaceholder}
-              className="flex-1 resize-none px-4 py-2.5 text-sm leading-relaxed bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600 focus:bg-white max-h-32 min-h-[46px] placeholder:truncate"
+              placeholder={
+                isSupervisorRouting
+                  ? copy.supervisorPlaceholder
+                  : copy.chatPlaceholder
+              }
+              className={`flex-1 resize-none px-4 py-2.5 text-sm leading-relaxed border rounded-xl focus:outline-none focus:ring-2 max-h-32 min-h-[46px] placeholder:truncate ${
+                isSupervisorRouting
+                  ? "bg-amber-50/60 border-amber-300 focus:ring-amber-500 focus:bg-white"
+                  : "bg-slate-50 border-slate-300 focus:ring-blue-600 focus:bg-white"
+              }`}
             />
             <button
               type="button"
               disabled={!canSend}
               onClick={triggerSend}
               aria-label={copy.send}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white text-sm font-medium rounded-xl transition-colors min-h-[46px] min-w-[46px] shrink-0"
+              className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 disabled:opacity-50 text-white text-sm font-medium rounded-xl transition-colors min-h-[46px] min-w-[46px] shrink-0 ${
+                isSupervisorRouting
+                  ? "bg-amber-600 hover:bg-amber-700"
+                  : "bg-blue-700 hover:bg-blue-800"
+              }`}
             >
               <Send className="w-4 h-4" />
               <span className="hidden sm:inline">{copy.send}</span>
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
             <input
               ref={fileInputRef}
               type="file"
@@ -929,67 +1497,108 @@ export function ChatView({
               type="button"
               disabled={loading || isRecording}
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 border border-slate-200 rounded-xl transition-colors min-h-[38px]"
+              title={copy.attachFileBtn}
+              className="inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 border border-slate-200 rounded-xl transition-colors min-h-[38px] min-w-0"
             >
-              <Paperclip className="w-3.5 h-3.5" />
-              <span>{copy.attachFileBtn}</span>
+              <Paperclip className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{copy.attachFileBtn}</span>
             </button>
 
             <button
               type="button"
               disabled={loading || isRecording}
               onClick={() => void startVoiceRecording()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 border border-slate-200 rounded-xl transition-colors min-h-[38px]"
+              title={copy.recordVoiceBtn}
+              className="inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 border border-slate-200 rounded-xl transition-colors min-h-[38px] min-w-0"
             >
-              <Mic className="w-3.5 h-3.5 text-blue-700" />
-              <span>{copy.recordVoiceBtn}</span>
+              <Mic className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+              <span className="truncate">{copy.recordVoiceBtn}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSupervisorMode((prev) => !prev)}
+              aria-pressed={supervisorMode}
+              title={supervisorMode ? copy.supervisorModeActive : copy.supervisorModeBtn}
+              className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-xl border transition-colors min-h-[38px] min-w-0 ${
+                supervisorMode
+                  ? "bg-amber-600 border-amber-600 text-white shadow-sm"
+                  : "bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100"
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                {supervisorMode ? copy.supervisorModeActive : copy.supervisorModeBtn}
+              </span>
             </button>
 
             <button
               type="button"
               onClick={onOpenChatParams}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl transition-colors min-h-[38px]"
+              title={copy.chatParamsBtn}
+              className="inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl transition-colors min-h-[38px] min-w-0"
             >
               <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-              <span>{copy.chatParamsBtn}</span>
+              <span className="truncate">{copy.chatParamsBtn}</span>
             </button>
 
             <button
               type="button"
               onClick={onToggleWebSearch}
               aria-pressed={useWebSearch}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-xl border transition-colors min-h-[38px] ${
+              title={copy.webSearchBtn}
+              className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-medium rounded-xl border transition-colors min-h-[38px] min-w-0 ${
                 useWebSearch
                   ? "bg-blue-50 border-blue-500 text-blue-800 shadow-sm"
                   : "bg-slate-100 border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-200"
               }`}
             >
-              <Globe className={`w-3.5 h-3.5 ${useWebSearch ? "text-blue-700" : ""}`} />
-              <span>{copy.webSearchBtn}</span>
+              <Globe className={`w-3.5 h-3.5 shrink-0 ${useWebSearch ? "text-blue-700" : ""}`} />
+              <span className="truncate">{copy.webSearchBtn}</span>
             </button>
 
             <button
               type="button"
-              onClick={onOpenVideoCall}
-              title={copy.videoCallDesc}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl border border-emerald-600 bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition-colors min-h-[38px]"
+              onClick={toggleInlineCamera}
+              aria-pressed={inlineCameraOpen}
+              title={inlineCameraOpen ? copy.cameraInChatActive : copy.cameraInChatBtn}
+              className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-xl border transition-colors min-h-[38px] min-w-0 ${
+                inlineCameraOpen
+                  ? "bg-emerald-700 border-emerald-700 text-white shadow-sm"
+                  : "bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100"
+              }`}
             >
               <Video className="w-3.5 h-3.5 shrink-0" />
-              <span>{copy.videoCallBtn}</span>
+              <span className="truncate">
+                {inlineCameraOpen ? copy.cameraInChatActive : copy.cameraInChatBtn}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenFullVideoCall}
+              title={copy.videoCallDesc}
+              className="inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-xl border border-emerald-600 bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition-colors min-h-[38px] min-w-0"
+            >
+              <Video className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{copy.videoCallBtn}</span>
             </button>
 
             <button
               type="button"
               onClick={toggleScreenVision}
               aria-pressed={screenVisionActive}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-xl border transition-colors min-h-[38px] ${
+              title={screenVisionActive ? copy.screenConnectionActive : copy.screenConnectionBtn}
+              className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-medium rounded-xl border transition-colors min-h-[38px] min-w-0 ${
                 screenVisionActive
                   ? "bg-teal-50 border-teal-500 text-teal-800 shadow-sm"
                   : "bg-slate-100 border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-200"
               }`}
             >
-              <Eye className={`w-3.5 h-3.5 ${screenVisionActive ? "text-teal-700" : ""}`} />
-              <span>{screenVisionActive ? copy.screenConnectionActive : copy.screenConnectionBtn}</span>
+              <Eye className={`w-3.5 h-3.5 shrink-0 ${screenVisionActive ? "text-teal-700" : ""}`} />
+              <span className="truncate">
+                {screenVisionActive ? copy.screenConnectionActive : copy.screenConnectionBtn}
+              </span>
             </button>
           </div>
         </div>

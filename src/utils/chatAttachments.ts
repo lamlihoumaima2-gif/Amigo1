@@ -413,3 +413,65 @@ export function pickSupportedAudioMimeType(): string {
   }
   return "";
 }
+
+export function prepareCameraSnapshotAttachment(
+  videoEl: HTMLVideoElement | null,
+  label: string
+): PreparedAttachment | null {
+  if (!videoEl || videoEl.readyState < 2) return null;
+  const vw = videoEl.videoWidth || 640;
+  const vh = videoEl.videoHeight || 480;
+  if (vw === 0 || vh === 0) return null;
+
+  const targetWidth = Math.min(720, vw);
+  const targetHeight = Math.max(1, Math.round((vh / vw) * targetWidth));
+
+  const canvas = document.createElement("canvas");
+  canvas.width = targetWidth;
+  canvas.height = targetHeight;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+
+  ctx.drawImage(videoEl, 0, 0, targetWidth, targetHeight);
+  const dataUrl = canvas.toDataURL("image/jpeg", 0.78);
+  const commaIdx = dataUrl.indexOf(",");
+  if (commaIdx < 0) return null;
+
+  const base64Data = dataUrl.slice(commaIdx + 1);
+  const sizeBytes = Math.floor((base64Data.length * 3) / 4);
+
+  // Compact thumbnail for chat history display
+  const thumbWidth = Math.min(320, targetWidth);
+  const thumbHeight = Math.max(1, Math.round((targetHeight / targetWidth) * thumbWidth));
+  const thumbCanvas = document.createElement("canvas");
+  thumbCanvas.width = thumbWidth;
+  thumbCanvas.height = thumbHeight;
+  const tCtx = thumbCanvas.getContext("2d");
+  let previewUrl = dataUrl;
+  if (tCtx) {
+    tCtx.drawImage(canvas, 0, 0, thumbWidth, thumbHeight);
+    previewUrl = thumbCanvas.toDataURL("image/jpeg", 0.68);
+  }
+
+  const id = `cam-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const safeName = `${label || "camera"}.jpg`;
+  return {
+    payload: {
+      id,
+      kind: "image",
+      name: safeName,
+      mimeType: "image/jpeg",
+      sizeBytes,
+      base64Data,
+    },
+    display: {
+      id,
+      kind: "image",
+      name: safeName,
+      mimeType: "image/jpeg",
+      sizeBytes,
+      previewUrl,
+    },
+  };
+}
+

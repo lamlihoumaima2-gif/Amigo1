@@ -37,8 +37,11 @@ import {
 } from "./firebase";
 import {
   askAmigoAgent,
+  closeSessionWithAmigo,
   fetchSystemKeysStatus,
+  runAmigoSupervisorCommand,
   summarizeConversation,
+  type AgentCallbacks,
 } from "./services/amigoAgent";
 import {
   COPY,
@@ -151,7 +154,7 @@ export default function App() {
         model: "gemini-3.5-flash-lite",
       }
     );
-    return saved?.model
+    return saved?.model && String(saved.provider) !== "OpenAI"
       ? {
           mode: "manual",
           provider: saved.provider === "Groq" ? "Groq" : "Gemini",
@@ -203,6 +206,7 @@ export default function App() {
     readStorage<SavedChatSummary[]>("amigo_saved_summaries", [])
   );
   const [summarizingChat, setSummarizingChat] = useState(false);
+  const [closingSession, setClosingSession] = useState(false);
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const [videoCallOpen, setVideoCallOpen] = useState(false);
 
@@ -1123,46 +1127,48 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
       };
     };
 
+    const buildAgentCallbacks = (): AgentCallbacks => ({
+      onAddRule: addAgreementRule,
+      onSaveCommand: addCommand,
+      onLearnSkill: addSkill,
+      onUpdateProfile: applyProfilePatchFromAgent,
+      onAddSkillEntry: addSkillEntryFromAgent,
+      onToggleRule: toggleRuleFromAgent,
+      onUpdateRule: updateRuleFromAgent,
+      onDeleteRule: deleteRuleFromAgent,
+      onDeleteCommand: deleteCommandFromAgent,
+      onDeleteSkill: deleteSkillFromAgent,
+      onAddLink: addConnectedLink,
+      onToggleLink: toggleLinkFromAgent,
+      onDeleteLink: deleteLinkFromAgent,
+      onNavigateTab: (tab) => setActiveTab(tab),
+      onSetLang: (nextLang) => setLang(nextLang),
+      onSetTheme: (patch: {
+        accent?: ThemeAccentId;
+        customHex?: string;
+        mode?: ThemeMode;
+      }) => {
+        setAppTheme((prev) => {
+          const validHex = normalizeHexColor(patch.customHex);
+          const nextAccent: ThemeAccentId = validHex
+            ? "custom"
+            : patch.accent ?? prev.accent;
+          return {
+            accent: nextAccent,
+            ...(nextAccent === "custom"
+              ? { customHex: validHex ?? prev.customHex }
+              : {}),
+            mode: patch.mode ?? prev.mode,
+          };
+        });
+      },
+    });
+
     try {
       const result = await askAmigoAgent(
         agentMessages,
         buildContextSummary(),
-        {
-          onAddRule: addAgreementRule,
-          onSaveCommand: addCommand,
-          onLearnSkill: addSkill,
-          onUpdateProfile: applyProfilePatchFromAgent,
-          onAddSkillEntry: addSkillEntryFromAgent,
-          onToggleRule: toggleRuleFromAgent,
-          onUpdateRule: updateRuleFromAgent,
-          onDeleteRule: deleteRuleFromAgent,
-          onDeleteCommand: deleteCommandFromAgent,
-          onDeleteSkill: deleteSkillFromAgent,
-          onAddLink: addConnectedLink,
-          onToggleLink: toggleLinkFromAgent,
-          onDeleteLink: deleteLinkFromAgent,
-          onNavigateTab: (tab) => setActiveTab(tab),
-          onSetLang: (nextLang) => setLang(nextLang),
-          onSetTheme: (patch: {
-            accent?: ThemeAccentId;
-            customHex?: string;
-            mode?: ThemeMode;
-          }) => {
-            setAppTheme((prev) => {
-              const validHex = normalizeHexColor(patch.customHex);
-              const nextAccent: ThemeAccentId = validHex
-                ? "custom"
-                : patch.accent ?? prev.accent;
-              return {
-                accent: nextAccent,
-                ...(nextAccent === "custom"
-                  ? { customHex: validHex ?? prev.customHex }
-                  : {}),
-                mode: patch.mode ?? prev.mode,
-              };
-            });
-          },
-        },
+        buildAgentCallbacks(),
         lang,
         skills,
         agreementRules,
@@ -1289,6 +1295,176 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
     }
   };
 
+  const handleSupervisorCommand = async (commandText: string) => {
+    const trimmed = commandText.trim();
+    if (!trimmed || loading || closingSession) return;
+
+    const userCmdMsg: ChatMessage = {
+      id: `sup-u-${Date.now()}`,
+      sender: "user",
+      text: trimmed,
+      timestamp: formatTime(),
+      isSupervisor: true,
+    };
+    const nextMessages = [...messages, userCmdMsg];
+    setMessages(nextMessages);
+    setLoading(true);
+
+    const callbacks: AgentCallbacks = {
+      onAddRule: addAgreementRule,
+      onSaveCommand: addCommand,
+      onLearnSkill: addSkill,
+      onUpdateProfile: applyProfilePatchFromAgent,
+      onAddSkillEntry: addSkillEntryFromAgent,
+      onToggleRule: toggleRuleFromAgent,
+      onUpdateRule: updateRuleFromAgent,
+      onDeleteRule: deleteRuleFromAgent,
+      onDeleteCommand: deleteCommandFromAgent,
+      onDeleteSkill: deleteSkillFromAgent,
+      onAddLink: addConnectedLink,
+      onToggleLink: toggleLinkFromAgent,
+      onDeleteLink: deleteLinkFromAgent,
+      onNavigateTab: (tab) => setActiveTab(tab),
+      onSetLang: (nextLang) => setLang(nextLang),
+      onSetTheme: (patch) => {
+        setAppTheme((prev) => {
+          const validHex = normalizeHexColor(patch.customHex);
+          const nextAccent: ThemeAccentId = validHex
+            ? "custom"
+            : patch.accent ?? prev.accent;
+          return {
+            accent: nextAccent,
+            ...(nextAccent === "custom"
+              ? { customHex: validHex ?? prev.customHex }
+              : {}),
+            mode: patch.mode ?? prev.mode,
+          };
+        });
+      },
+    };
+
+    try {
+      const recentMessages = nextMessages
+        .filter((m) => !m.isError && !m.id.startsWith("welcome-") && m.text.trim().length > 0)
+        .slice(-14)
+        .map((m) => ({ sender: m.sender, text: m.text }));
+
+      const result = await runAmigoSupervisorCommand({
+        command: trimmed,
+        recentMessages,
+        contextSummary: buildContextSummary(),
+        callbacks,
+        lang,
+        skills,
+        agreementRules,
+        userProfile: buildUserProfileContext(),
+        connectedLinks,
+        appContext: buildAppLiveContext(),
+      });
+
+      const supAiMsg: ChatMessage = {
+        id: `sup-a-${Date.now()}`,
+        sender: "ai",
+        text: result.reply,
+        timestamp: formatTime(),
+        actions: result.actions,
+        isSupervisor: true,
+        isError: result.isError,
+        modelLabel: lang === "fr" ? "AMIGO1 Superviseur" : "AMIGO1 المراقب",
+        modelUsed: result.supervisorModel,
+      };
+      setMessages((prev) => [...prev, supAiMsg]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCloseSession = async () => {
+    if (loading || closingSession) return;
+    const payload = messages
+      .filter(
+        (m) =>
+          !m.isError &&
+          !m.id.startsWith("welcome-") &&
+          !m.isSessionCloseout &&
+          m.text.trim().length > 0
+      )
+      .map((m) => ({ sender: m.sender, text: m.text }));
+    if (payload.length === 0) return;
+
+    setClosingSession(true);
+    try {
+      const result = await closeSessionWithAmigo(payload, lang);
+      if (result.error || !result.summary) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `close-err-${Date.now()}`,
+            sender: "ai",
+            text:
+              result.error ||
+              (lang === "fr"
+                ? "Impossible de clôturer la session pour le moment."
+                : "تعذّر إغلاق الجلسة وتلخيصها حالياً."),
+            timestamp: formatTime(),
+            isError: true,
+            isSupervisor: true,
+          },
+        ]);
+        return;
+      }
+
+      handleSaveChat(result.title);
+      const summaryRecord: SavedChatSummary = {
+        id: `sum-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title: result.title,
+        summary: result.summary,
+        date: formatDate(lang),
+        keyPoints: result.keyPoints,
+        closedByAmigo: true,
+      };
+      setSavedSummaries((prev) => [summaryRecord, ...prev.slice(0, 49)]);
+
+      const closeoutMsg: ChatMessage = {
+        id: `closeout-${Date.now()}`,
+        sender: "ai",
+        text: result.summary,
+        timestamp: formatTime(),
+        isSessionCloseout: true,
+        isSupervisor: true,
+        closeoutTitle: result.title,
+        closeoutKeyPoints: result.keyPoints,
+        ...(result.suggestedRule
+          ? { closeoutSuggestedRule: { ...result.suggestedRule, saved: false } }
+          : {}),
+        modelLabel: lang === "fr" ? "AMIGO1 Superviseur" : "AMIGO1 المراقب",
+      };
+      setMessages((prev) => [...prev, closeoutMsg]);
+    } finally {
+      setClosingSession(false);
+    }
+  };
+
+  const handleApproveCloseoutRule = (
+    msgId: string,
+    rule: { title: string; rule: string }
+  ) => {
+    addAgreementRule(rule.title, rule.rule);
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === msgId && m.closeoutSuggestedRule
+          ? {
+              ...m,
+              closeoutSuggestedRule: {
+                ...m.closeoutSuggestedRule,
+                saved: true,
+              },
+            }
+          : m
+      )
+    );
+  };
+
   const handleRunCommand = (prompt: string) => {
     setActiveTab("chat");
     void handleSend(prompt);
@@ -1306,6 +1482,46 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
     setActiveTab("chat");
     void handleSend(prompt);
   };
+
+  const handleSyncCallExchange = useCallback(
+    (entry: {
+      userText?: string;
+      aiText: string;
+      visualObservation?: string;
+      modelUsed?: string;
+    }) => {
+      const nowTime = formatTime();
+      const stamp = Date.now();
+      const nextBatch: ChatMessage[] = [];
+      if (entry.userText?.trim()) {
+        nextBatch.push({
+          id: `vcall-u-${stamp}-${Math.random().toString(36).slice(2, 5)}`,
+          sender: "user",
+          text: entry.userText.trim(),
+          timestamp: nowTime,
+        });
+      }
+      const aiBody = entry.visualObservation?.trim()
+        ? `${lang === "fr" ? "[Caméra]" : "[رؤية الكاميرا]"} ${entry.visualObservation.trim()}\n${entry.aiText.trim()}`
+        : entry.aiText.trim();
+      if (aiBody) {
+        nextBatch.push({
+          id: `vcall-a-${stamp + 1}-${Math.random().toString(36).slice(2, 5)}`,
+          sender: "ai",
+          text: aiBody,
+          timestamp: nowTime,
+          modelLabel:
+            entry.modelUsed === "Gemini 4 Live"
+              ? "Gemini 4 Live"
+              : "Gemini 3.1 Flash Lite",
+        });
+      }
+      if (nextBatch.length > 0) {
+        setMessages((prev) => [...prev, ...nextBatch]);
+      }
+    },
+    [lang]
+  );
 
   const navItems: {
     id: AppTab;
@@ -1552,6 +1768,7 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
               messages={messages}
               input={input}
               loading={loading}
+              closingSession={closingSession}
               copy={copy}
               useWebSearch={useWebSearch}
               activeBrain={activeBrain ?? keysStatus?.activeDefault ?? null}
@@ -1570,6 +1787,9 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
               onToggleWebSearch={() => setUseWebSearch((prev) => !prev)}
               onInputChange={setInput}
               onSend={handleSend}
+              onSupervisorCommand={handleSupervisorCommand}
+              onCloseSession={handleCloseSession}
+              onApproveCloseoutRule={handleApproveCloseoutRule}
               onApproveBrainSwitch={handleApproveBrainSwitch}
               onClearChat={handleClearChat}
               onOpenAction={handleOpenAction}
@@ -1721,11 +1941,32 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
           lang={lang}
           userName={accountProfile.fullName}
           contextSummary={buildContextSummary()}
+          chatHistory={messages
+            .filter(
+              (m) =>
+                !m.isError &&
+                !m.id.startsWith("welcome-") &&
+                m.text.trim().length > 0
+            )
+            .slice(-14)
+            .map((m) => ({
+              role: m.sender,
+              text: m.text.trim().slice(0, 320),
+            }))}
           agreementRules={agreementRules}
           brainPreference={brainPreference}
+          onSyncExchange={handleSyncCallExchange}
           onClose={(summary?: VideoCallSummaryPayload) => {
             setVideoCallOpen(false);
             if (!summary) return;
+            // If all call exchanges were already live-synced, only post a closing card when there are extra recommendations/choices
+            if (
+              summary.syncedToChat &&
+              !summary.bestChoiceTitle &&
+              summary.recommendations.length === 0
+            ) {
+              return;
+            }
             const mins = Math.floor(summary.durationSeconds / 60);
             const secs = summary.durationSeconds % 60;
             const durText = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
@@ -1734,7 +1975,7 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
                 ? `Appel vidéo terminé (${durText})`
                 : `تم إنهاء الاتصال المرئي (${durText})`,
             ];
-            if (summary.lastObservation) {
+            if (summary.lastObservation && !summary.syncedToChat) {
               parts.push(
                 lang === "fr"
                   ? `• Observation caméra : ${summary.lastObservation}`
@@ -1756,7 +1997,7 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
             const lastAi = [...summary.highlights]
               .reverse()
               .find((h) => h.role === "ai");
-            if (lastAi && !summary.bestChoiceTitle) {
+            if (lastAi && !summary.bestChoiceTitle && !summary.syncedToChat) {
               parts.push(
                 lang === "fr"
                   ? `• Dernier conseil : ${lastAi.text}`

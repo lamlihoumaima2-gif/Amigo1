@@ -71,6 +71,69 @@ export interface AgentResult {
   suggestedBrain?: BrainSwitchSuggestion;
 }
 
+export function applyAgentActions(
+  actions: ExecutedAction[],
+  callbacks: AgentCallbacks
+): void {
+  for (const action of actions) {
+    if (action.type === "addAgreementRule") {
+      callbacks.onAddRule(action.payload.title, action.payload.rule);
+    } else if (action.type === "saveCommand") {
+      callbacks.onSaveCommand(
+        action.payload.name,
+        action.payload.prompt,
+        action.payload.description
+      );
+    } else if (action.type === "learnAndBuildSkill") {
+      callbacks.onLearnSkill({
+        skillName: action.payload.skillName,
+        understoodSummary: action.payload.understoodSummary,
+        rules: action.payload.rules,
+        requiredFields: action.payload.requiredFields,
+      });
+    } else if (action.type === "updateUserProfile") {
+      callbacks.onUpdateProfile?.(action.payload);
+    } else if (action.type === "addSkillEntry") {
+      callbacks.onAddSkillEntry?.(
+        action.payload.skillName,
+        action.payload.values
+      );
+    } else if (action.type === "toggleAgreementRule") {
+      callbacks.onToggleRule?.(action.payload.title, action.payload.enabled);
+    } else if (action.type === "updateAgreementRule") {
+      callbacks.onUpdateRule?.(
+        action.payload.title,
+        action.payload.newTitle,
+        action.payload.rule,
+        action.payload.enabled
+      );
+    } else if (action.type === "deleteAgreementRule") {
+      callbacks.onDeleteRule?.(action.payload.title);
+    } else if (action.type === "deleteCommand") {
+      callbacks.onDeleteCommand?.(action.payload.name);
+    } else if (action.type === "deleteSkill") {
+      callbacks.onDeleteSkill?.(action.payload.skillName);
+    } else if (action.type === "addConnectedLink") {
+      callbacks.onAddLink?.(
+        action.payload.name,
+        action.payload.url,
+        action.payload.kind,
+        action.payload.notes
+      );
+    } else if (action.type === "toggleConnectedLink") {
+      callbacks.onToggleLink?.(action.payload.name, action.payload.enabled);
+    } else if (action.type === "deleteConnectedLink") {
+      callbacks.onDeleteLink?.(action.payload.name);
+    } else if (action.type === "navigateTab") {
+      callbacks.onNavigateTab?.(action.payload.tab);
+    } else if (action.type === "setAppLanguage") {
+      callbacks.onSetLang?.(action.payload.lang);
+    } else if (action.type === "setAppTheme") {
+      callbacks.onSetTheme?.(action.payload);
+    }
+  }
+}
+
 export async function fetchSystemKeysStatus(): Promise<SystemKeysStatus | null> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
@@ -197,66 +260,7 @@ export async function askAmigoAgent(
     }
 
     const actions = Array.isArray(data.actions) ? data.actions : [];
-    for (const action of actions) {
-      if (action.type === "addAgreementRule") {
-        callbacks.onAddRule(action.payload.title, action.payload.rule);
-      } else if (action.type === "saveCommand") {
-        callbacks.onSaveCommand(
-          action.payload.name,
-          action.payload.prompt,
-          action.payload.description
-        );
-      } else if (action.type === "learnAndBuildSkill") {
-        callbacks.onLearnSkill({
-          skillName: action.payload.skillName,
-          understoodSummary: action.payload.understoodSummary,
-          rules: action.payload.rules,
-          requiredFields: action.payload.requiredFields,
-        });
-      } else if (action.type === "updateUserProfile") {
-        callbacks.onUpdateProfile?.(action.payload);
-      } else if (action.type === "addSkillEntry") {
-        callbacks.onAddSkillEntry?.(
-          action.payload.skillName,
-          action.payload.values
-        );
-      } else if (action.type === "toggleAgreementRule") {
-        callbacks.onToggleRule?.(
-          action.payload.title,
-          action.payload.enabled
-        );
-      } else if (action.type === "updateAgreementRule") {
-        callbacks.onUpdateRule?.(
-          action.payload.title,
-          action.payload.newTitle,
-          action.payload.rule,
-          action.payload.enabled
-        );
-      } else if (action.type === "deleteAgreementRule") {
-        callbacks.onDeleteRule?.(action.payload.title);
-      } else if (action.type === "deleteCommand") {
-        callbacks.onDeleteCommand?.(action.payload.name);
-      } else if (action.type === "deleteSkill") {
-        callbacks.onDeleteSkill?.(action.payload.skillName);
-      } else if (action.type === "addConnectedLink") {
-        callbacks.onAddLink?.(
-          action.payload.name,
-          action.payload.url,
-          action.payload.kind,
-          action.payload.notes
-        );
-      } else if (action.type === "toggleConnectedLink") {
-        callbacks.onToggleLink?.(action.payload.name, action.payload.enabled);
-      } else if (action.type === "deleteConnectedLink") {
-        callbacks.onDeleteLink?.(action.payload.name);
-      } else if (action.type === "navigateTab") {
-        callbacks.onNavigateTab?.(action.payload.tab);
-      } else if (action.type === "setAppLanguage") {
-        callbacks.onSetLang?.(action.payload.lang);
-      } else if (action.type === "setAppTheme") {
-        callbacks.onSetTheme?.(action.payload);
-      }
-    }
+    applyAgentActions(actions, callbacks);
 
     const provider =
       typeof data.provider === "string"
@@ -417,6 +421,7 @@ export interface VideoTurnRequest {
   agreementRules?: AgreementRule[];
   brainPreference?: BrainPreference;
   history?: Array<{ role: "user" | "ai"; text: string }>;
+  chatHistory?: Array<{ role: "user" | "ai"; text: string }>;
 }
 
 export interface VideoTurnResult {
@@ -460,6 +465,7 @@ export async function sendVideoCallTurn(
           : {}),
         ...(req.brainPreference ? { brainPreference: req.brainPreference } : {}),
         ...(req.history ? { history: req.history } : {}),
+        ...(req.chatHistory ? { chatHistory: req.chatHistory } : {}),
       }),
     });
 
@@ -526,6 +532,182 @@ export async function fetchAmigoTtsAudio(
       : null;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export interface SupervisorCommandRequest {
+  command: string;
+  recentMessages: Array<{ sender: "user" | "ai"; text: string }>;
+  contextSummary: string;
+  callbacks: AgentCallbacks;
+  lang: AppLang;
+  skills: LearnedSkill[];
+  agreementRules: AgreementRule[];
+  userProfile?: AgentUserProfileContext;
+  connectedLinks?: ConnectedLink[];
+  appContext?: AppLiveContext;
+}
+
+export interface SupervisorCommandResult {
+  reply: string;
+  actions: ExecutedAction[];
+  supervisorModel?: string;
+  isError?: boolean;
+}
+
+export async function runAmigoSupervisorCommand(
+  req: SupervisorCommandRequest
+): Promise<SupervisorCommandResult> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 35000);
+  try {
+    const response = await fetch("/api/amigo/supervisor", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify({
+        lang: req.lang,
+        command: req.command,
+        recentMessages: req.recentMessages.slice(-14).map((m) => ({
+          sender: m.sender,
+          text: m.text,
+        })),
+        contextSummary: req.contextSummary,
+        userProfile: req.userProfile,
+        ...(req.appContext ? { appContext: req.appContext } : {}),
+        skills: req.skills.map((s) => ({
+          skillName: s.skillName,
+          understoodSummary: s.understoodSummary,
+          rules: s.rules,
+          requiredFields: s.requiredFields,
+        })),
+        agreementRules: req.agreementRules.map((r) => ({
+          title: r.title,
+          rule: r.rule,
+          enabled: r.enabled,
+        })),
+        connectedLinks: (req.connectedLinks ?? []).map((l) => ({
+          name: l.name,
+          url: l.url,
+          kind: l.kind,
+          notes: l.notes,
+          enabled: l.enabled,
+        })),
+      }),
+    });
+
+    const data = (await response.json().catch(() => ({}))) as {
+      reply?: string;
+      actions?: ExecutedAction[];
+      supervisorModel?: string;
+      error?: string;
+    };
+
+    if (!response.ok) {
+      return {
+        reply:
+          data.error ||
+          (req.lang === "fr"
+            ? "Impossible d'exécuter l'ordre pour AMIGO1 Superviseur."
+            : "تعذّر تنفيذ الأمر الموجّه إلى AMIGO1 المراقب حالياً."),
+        actions: [],
+        isError: true,
+      };
+    }
+
+    const actions = Array.isArray(data.actions) ? data.actions : [];
+    applyAgentActions(actions, req.callbacks);
+
+    return {
+      reply:
+        data.reply ||
+        (req.lang === "fr"
+          ? "AMIGO1 Superviseur a enregistré votre ordre."
+          : "قام AMIGO1 المراقب بحفظ وتنفيذ أمرك في السجلات."),
+      actions,
+      supervisorModel: data.supervisorModel,
+    };
+  } catch {
+    return {
+      reply:
+        req.lang === "fr"
+          ? "Erreur réseau lors de l'envoi à AMIGO1 Superviseur."
+          : "حدث خطأ في الشبكة أثناء الاتصال بـ AMIGO1 المراقب.",
+      actions: [],
+      isError: true,
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export interface CloseSessionResult {
+  title: string;
+  summary: string;
+  keyPoints: string[];
+  suggestedRule?: { title: string; rule: string } | null;
+  error?: string;
+}
+
+export async function closeSessionWithAmigo(
+  messages: Array<{ sender: "user" | "ai"; text: string }>,
+  lang: AppLang
+): Promise<CloseSessionResult> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 30000);
+  try {
+    const response = await fetch("/api/amigo/close-session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify({ messages, lang }),
+    });
+    const data = (await response.json().catch(() => ({}))) as {
+      title?: string;
+      summary?: string;
+      keyPoints?: string[];
+      suggestedRule?: { title: string; rule: string } | null;
+      error?: string;
+    };
+    if (!response.ok || !data.summary) {
+      return {
+        title: "",
+        summary: "",
+        keyPoints: [],
+        error:
+          data.error ||
+          (lang === "fr"
+            ? "Impossible de clôturer la session pour le moment."
+            : "تعذّر إغلاق الجلسة وتلخيصها حالياً."),
+      };
+    }
+    return {
+      title:
+        data.title ||
+        (lang === "fr" ? "Clôture de session AMIGO1" : "إغلاق وتلخيص الجلسة"),
+      summary: data.summary,
+      keyPoints: Array.isArray(data.keyPoints)
+        ? data.keyPoints.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+        : [],
+      suggestedRule:
+        data.suggestedRule &&
+        typeof data.suggestedRule.title === "string" &&
+        typeof data.suggestedRule.rule === "string"
+          ? data.suggestedRule
+          : null,
+    };
+  } catch {
+    return {
+      title: "",
+      summary: "",
+      keyPoints: [],
+      error:
+        lang === "fr"
+          ? "Erreur réseau lors de la clôture de session."
+          : "حدث خطأ في الشبكة أثناء إغلاق الجلسة.",
+    };
   } finally {
     clearTimeout(timeout);
   }

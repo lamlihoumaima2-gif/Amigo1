@@ -269,12 +269,12 @@ export function ActiveBrainStatusCard({
         <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
         <p>
           {isFr
-            ? "Les clés secrètes (comme GROQ_API_KEY) ne se collent jamais dans le navigateur. Collez votre clé dans AI Studio (Settings > Secrets) ou Vercel (Environment Variables), puis actualisez."
-            : "لأمانك، لا تُلصق المفاتيح السرية (مثل GROQ_API_KEY) داخل المتصفح. الصق قيمة المفتاح في إعدادات الأسرار في AI Studio (Settings > Secrets) أو في Vercel (Environment Variables) ثم اضغط زر التحديث أعلاه."}
+            ? "Les clés secrètes (comme GROQ_API_KEY ou GITHUB_TOKEN) ne se collent jamais dans le navigateur. Collez votre clé dans AI Studio (Settings > Secrets) ou Vercel (Environment Variables), puis actualisez."
+            : "لأمانك، لا تُلصق المفاتيح السرية (مثل GROQ_API_KEY أو GITHUB_TOKEN) داخل المتصفح. الصق قيمة المفتاح في إعدادات الأسرار في AI Studio (Settings > Secrets) أو في Vercel (Environment Variables) ثم اضغط زر التحديث أعلاه."}
         </p>
       </div>
 
-      {/* Single Unified Box for ALL 8 Server Env Vars (Status Only) */}
+      {/* Single Unified Box for ALL 7 Server Env Vars (Status Only) */}
       <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
         <div className="px-3 py-2.5 bg-slate-100/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">

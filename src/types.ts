@@ -43,6 +43,8 @@ export interface SavedChatSummary {
   title: string;
   summary: string;
   date: string;
+  keyPoints?: string[];
+  closedByAmigo?: boolean;
 }
 
 export interface LearnedSkill {
@@ -322,6 +324,15 @@ export interface ChatMessage {
   failedBrain?: BrainSwitchSuggestion;
   suggestedBrain?: BrainSwitchSuggestion;
   switchResolved?: boolean;
+  isSupervisor?: boolean;
+  isSessionCloseout?: boolean;
+  closeoutTitle?: string;
+  closeoutKeyPoints?: string[];
+  closeoutSuggestedRule?: {
+    title: string;
+    rule: string;
+    saved?: boolean;
+  };
 }
 
 export interface EnvVarStatusItem {
@@ -417,6 +428,15 @@ export interface AppCopy {
   screenConnectionActive: string;
   videoCallBtn: string;
   videoCallDesc: string;
+  cameraInChatBtn: string;
+  cameraInChatActive: string;
+  cameraLookNowBtn: string;
+  cameraVoiceReplyBtn: string;
+  supervisorModeBtn: string;
+  supervisorModeActive: string;
+  supervisorPlaceholder: string;
+  closeSessionBtn: string;
+  closeSessionTitle: string;
   attachmentTooLarge: string;
   attachmentUnsupported: string;
   attachmentLimitReached: string;
@@ -536,6 +556,16 @@ export const COPY: Record<AppLang, AppCopy> = {
     screenConnectionActive: "متصل برؤية الشاشة",
     videoCallBtn: "اتصال مرئي",
     videoCallDesc: "مكالمة فيديو مباشرة مع AMIGO1",
+    cameraInChatBtn: "فتح الكاميرا",
+    cameraInChatActive: "الكاميرا مدمجة",
+    cameraLookNowBtn: "انظر الآن",
+    cameraVoiceReplyBtn: "رد صوتي",
+    supervisorModeBtn: "أمر لـ AMIGO1",
+    supervisorModeActive: "المراقب AMIGO1",
+    supervisorPlaceholder:
+      "اكتب أمراً مباشراً لـ AMIGO1 المراقب (مثلاً: احفظ هذه المعلومة كمهارة أو سجل هذا القرار في قواعد الاتفاق)...",
+    closeSessionBtn: "إغلاق الجلسة",
+    closeSessionTitle: "ملخص إغلاق الجلسة — AMIGO1 المراقب",
     attachmentTooLarge: "حجم الملف كبير جداً (الحد الأقصى 2.8 ميجابايت للمرفق).",
     attachmentUnsupported: "نوع الملف غير مدعوم. يمكنك إرسال الصور، الصوت، PDF أو الملفات النصية.",
     attachmentLimitReached: "يمكن إرفاق 3 ملفات كحد أقصى في الرسالة الواحدة.",
@@ -659,6 +689,16 @@ export const COPY: Record<AppLang, AppCopy> = {
     screenConnectionActive: "Vision d'écran active",
     videoCallBtn: "Appel vidéo",
     videoCallDesc: "Appel vidéo en direct avec AMIGO1",
+    cameraInChatBtn: "Caméra live",
+    cameraInChatActive: "Caméra intégrée",
+    cameraLookNowBtn: "Voir maintenant",
+    cameraVoiceReplyBtn: "Réponse vocale",
+    supervisorModeBtn: "Ordre AMIGO1",
+    supervisorModeActive: "Superviseur AMIGO1",
+    supervisorPlaceholder:
+      "Donnez un ordre direct à AMIGO1 Superviseur (ex : enregistre ceci en compétence ou règle d'accord)...",
+    closeSessionBtn: "Clôturer",
+    closeSessionTitle: "Clôture de session — AMIGO1 Superviseur",
     attachmentTooLarge: "Fichier trop volumineux (max 2,8 Mo par pièce jointe).",
     attachmentUnsupported: "Format non pris en charge (images, audio, PDF ou fichiers texte).",
     attachmentLimitReached: "Maximum 3 pièces jointes par message.",
@@ -742,4 +782,5 @@ export interface VideoCallSummaryPayload {
   bestChoiceTitle: string;
   recommendations: string[];
   highlights: Array<{ role: "user" | "ai"; text: string }>;
+  syncedToChat?: boolean;
 }
