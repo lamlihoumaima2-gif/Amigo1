@@ -52,6 +52,13 @@ import {
   prepareRecordedVoice,
   type PreparedAttachment,
 } from "../utils/chatAttachments";
+import {
+  CAMERA_ZOOM_PRESETS,
+  applyCameraZoom,
+  getCameraVideoTransform,
+  getZoomLabel,
+  type CameraZoomState,
+} from "../utils/cameraZoom";
 
 interface ChatViewProps {
   lang: AppLang;
@@ -150,11 +157,22 @@ export function ChatView({
   const [inlineCameraFacing, setInlineCameraFacing] = useState<"user" | "environment">("user");
   const [inlineCameraError, setInlineCameraError] = useState<string | null>(null);
   const [inlineVoiceReply, setInlineVoiceReply] = useState(false);
+  const [inlineZoomState, setInlineZoomState] = useState<CameraZoomState>({
+    requested: 1,
+    hardwareApplied: null,
+    digitalScale: 1,
+    isWideView: false,
+  });
 
   const inlineVideoRef = useRef<HTMLVideoElement | null>(null);
   const inlineStreamRef = useRef<MediaStream | null>(null);
   const inlineTtsAudioRef = useRef<HTMLAudioElement | null>(null);
   const lastSpokenMessageIdRef = useRef<string | null>(null);
+  const inlineZoomRef = useRef<CameraZoomState>(inlineZoomState);
+
+  useEffect(() => {
+    inlineZoomRef.current = inlineZoomState;
+  }, [inlineZoomState]);
 
   const toggleScreenVision = () => {
     const next = !screenVisionActive;
@@ -234,6 +252,9 @@ export function ChatView({
         await inlineVideoRef.current.play().catch(() => {});
       }
       setInlineCameraReady(true);
+      const nextZoom = await applyCameraZoom(stream, inlineZoomRef.current.requested);
+      setInlineZoomState(nextZoom);
+      inlineZoomRef.current = nextZoom;
     } catch {
       setInlineCameraReady(false);
       setInlineCameraError(
@@ -242,6 +263,12 @@ export function ChatView({
           : "تعذّر فتح الكاميرا. يرجى السماح بصلاحية الكاميرا من إعدادات المتصفح."
       );
     }
+  };
+
+  const handleSelectInlineZoom = async (zoomLevel: number) => {
+    const nextZoom = await applyCameraZoom(inlineStreamRef.current, zoomLevel);
+    setInlineZoomState(nextZoom);
+    inlineZoomRef.current = nextZoom;
   };
 
   const toggleInlineCamera = () => {
@@ -439,7 +466,8 @@ export function ChatView({
     ) {
       const camSnap = prepareCameraSnapshotAttachment(
         inlineVideoRef.current,
-        lang === "fr" ? "camera-en-direct" : "لقطة-الكاميرا"
+        lang === "fr" ? "camera-en-direct" : "لقطة-الكاميرا",
+        inlineZoomRef.current.digitalScale
       );
       if (camSnap) {
         toSend = [...toSend, camSnap];
@@ -459,7 +487,8 @@ export function ChatView({
     if (loading || !inlineCameraOpen || !inlineCameraReady) return;
     const camSnap = prepareCameraSnapshotAttachment(
       inlineVideoRef.current,
-      lang === "fr" ? "camera-en-direct" : "لقطة-الكاميرا"
+      lang === "fr" ? "camera-en-direct" : "لقطة-الكاميرا",
+      inlineZoomRef.current.digitalScale
     );
     if (!camSnap) return;
     const promptText =
@@ -725,8 +754,15 @@ export function ChatView({
                   autoPlay
                   playsInline
                   muted
-                  className={`w-full h-full object-cover ${
-                    inlineCameraFacing === "user" ? "-scale-x-100" : ""
+                  style={{
+                    transform: getCameraVideoTransform(
+                      inlineCameraFacing === "user",
+                      inlineZoomState.digitalScale,
+                      inlineZoomState.isWideView
+                    ),
+                  }}
+                  className={`w-full h-full transition-transform duration-150 ${
+                    inlineZoomState.isWideView ? "object-contain bg-black" : "object-cover"
                   } ${inlineCameraReady ? "opacity-100" : "opacity-0"}`}
                 />
                 {!inlineCameraReady && (
@@ -741,6 +777,14 @@ export function ChatView({
                 {inlineCameraReady && (
                   <span className="absolute top-1.5 start-1.5 px-1.5 py-0.5 rounded bg-emerald-600/90 text-[10px] font-bold text-white">
                     {lang === "fr" ? "DIRECT" : "مباشر"}
+                  </span>
+                )}
+                {inlineCameraReady && inlineZoomState.requested !== 1 && (
+                  <span
+                    dir="ltr"
+                    className="absolute bottom-1 end-1 px-1.5 py-0.5 rounded bg-black/70 text-[10px] font-mono font-bold text-amber-300"
+                  >
+                    {getZoomLabel(inlineZoomState.requested)}
                   </span>
                 )}
               </div>
@@ -775,6 +819,31 @@ export function ChatView({
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              <div
+                dir="ltr"
+                role="group"
+                aria-label={lang === "fr" ? "Zoom caméra" : "تكبير وتصغير الكاميرا"}
+                className="inline-flex items-center p-0.5 rounded-lg bg-black/45 border border-white/15 gap-0.5"
+              >
+                {CAMERA_ZOOM_PRESETS.map((z) => {
+                  const active = inlineZoomState.requested === z;
+                  return (
+                    <button
+                      key={z}
+                      type="button"
+                      disabled={!inlineCameraReady}
+                      onClick={() => void handleSelectInlineZoom(z)}
+                      className={`px-2 py-1 rounded-md text-[11px] font-mono font-bold transition-colors min-h-[30px] disabled:opacity-45 ${
+                        active
+                          ? "bg-amber-400 text-slate-950"
+                          : "text-slate-200 hover:bg-white/15"
+                      }`}
+                    >
+                      {getZoomLabel(z)}
+                    </button>
+                  );
+                })}
+              </div>
               <button
                 type="button"
                 disabled={loading || !inlineCameraReady}

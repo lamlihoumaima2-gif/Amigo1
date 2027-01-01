@@ -37,6 +37,14 @@ import type {
   VideoFocusMode,
 } from "../types";
 import { pickSupportedAudioMimeType } from "../utils/chatAttachments";
+import {
+  CAMERA_ZOOM_PRESETS,
+  applyCameraZoom,
+  drawZoomedVideoFrame,
+  getCameraVideoTransform,
+  getZoomLabel,
+  type CameraZoomState,
+} from "../utils/cameraZoom";
 
 interface VideoCallModalProps {
   open: boolean;
@@ -182,6 +190,17 @@ export function VideoCallModal({
   const [recommendations, setRecommendations] = useState<string[]>([]);
   const [dialogue, setDialogue] = useState<CallDialogueEntry[]>([]);
   const [textDraft, setTextDraft] = useState("");
+  const [zoomState, setZoomState] = useState<CameraZoomState>({
+    requested: 1,
+    hardwareApplied: null,
+    digitalScale: 1,
+    isWideView: false,
+  });
+  const zoomStateRef = useRef<CameraZoomState>(zoomState);
+
+  useEffect(() => {
+    zoomStateRef.current = zoomState;
+  }, [zoomState]);
 
   useEffect(() => {
     micMutedRef.current = micMuted;
@@ -266,7 +285,13 @@ export function VideoCallModal({
 
     const ctx = canvas.getContext("2d");
     if (!ctx) return null;
-    ctx.drawImage(video, 0, 0, targetWidth, targetHeight);
+    drawZoomedVideoFrame(
+      ctx,
+      video,
+      targetWidth,
+      targetHeight,
+      zoomStateRef.current.digitalScale
+    );
     const dataUrl = canvas.toDataURL("image/jpeg", 0.72);
     const comma = dataUrl.indexOf(",");
     return comma >= 0 ? dataUrl.slice(comma + 1) : null;
@@ -619,6 +644,9 @@ export function VideoCallModal({
         }
         setCameraReady(true);
         setMediaError(null);
+        const appliedZoom = await applyCameraZoom(stream, zoomStateRef.current.requested);
+        setZoomState(appliedZoom);
+        zoomStateRef.current = appliedZoom;
         return stream;
       } catch {
         if (withAudio) {
@@ -635,6 +663,9 @@ export function VideoCallModal({
             setCameraReady(true);
             setMicMuted(true);
             setMediaError(null);
+            const appliedZoom = await applyCameraZoom(videoOnly, zoomStateRef.current.requested);
+            setZoomState(appliedZoom);
+            zoomStateRef.current = appliedZoom;
             return videoOnly;
           } catch {
             // fall through
@@ -869,6 +900,14 @@ export function VideoCallModal({
     setSpeakerMuted(false);
     setTransportMode("connecting");
     setTextDraft("");
+    const initialZoom: CameraZoomState = {
+      requested: 1,
+      hardwareApplied: null,
+      digitalScale: 1,
+      isWideView: false,
+    };
+    setZoomState(initialZoom);
+    zoomStateRef.current = initialZoom;
 
     return () => {
       mountedRef.current = false;
@@ -996,6 +1035,12 @@ export function VideoCallModal({
     ) {
       attachAudioProcessorForLive(nextStream);
     }
+  };
+
+  const handleSelectZoom = async (zoomLevel: number) => {
+    const nextZoom = await applyCameraZoom(streamRef.current, zoomLevel);
+    setZoomState(nextZoom);
+    zoomStateRef.current = nextZoom;
   };
 
   const sendLivePromptOrTurn = (
@@ -1356,8 +1401,15 @@ export function VideoCallModal({
           autoPlay
           playsInline
           muted
-          className={`w-full h-full object-cover transition-opacity duration-200 ${
-            facingMode === "user" ? "-scale-x-100" : ""
+          style={{
+            transform: getCameraVideoTransform(
+              facingMode === "user",
+              zoomState.digitalScale,
+              zoomState.isWideView
+            ),
+          }}
+          className={`w-full h-full transition-transform duration-150 ${
+            zoomState.isWideView ? "object-contain bg-black" : "object-cover"
           } ${cameraOn && cameraReady ? "opacity-100" : "opacity-0"}`}
         />
 
@@ -1716,6 +1768,39 @@ export function VideoCallModal({
               </span>
             </button>
           </div>
+
+          {/* Camera Zoom Presets (0.5x / 1x / 2x / 3x) */}
+          {cameraOn && cameraReady && (
+            <div className="flex justify-center">
+              <div
+                dir="ltr"
+                role="group"
+                aria-label={
+                  lang === "fr" ? "Zoom de la caméra" : "تكبير وتصغير الكاميرا"
+                }
+                className="inline-flex items-center gap-1 p-1 rounded-full bg-black/60 backdrop-blur-md border border-white/20 shadow-lg"
+              >
+                {CAMERA_ZOOM_PRESETS.map((z) => {
+                  const active = zoomState.requested === z;
+                  return (
+                    <button
+                      key={z}
+                      type="button"
+                      onClick={() => void handleSelectZoom(z)}
+                      aria-pressed={active}
+                      className={`min-w-[44px] h-8 px-2.5 rounded-full text-xs font-mono font-bold transition-colors ${
+                        active
+                          ? "bg-amber-400 text-slate-950 shadow-sm"
+                          : "text-slate-100 hover:bg-white/15"
+                      }`}
+                    >
+                      {getZoomLabel(z)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* WhatsApp-Style Main Bottom Control Buttons */}
           <div className="flex items-center justify-center gap-3 sm:gap-4 pt-0.5 pb-safe">

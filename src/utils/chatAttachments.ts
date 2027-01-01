@@ -1,4 +1,5 @@
 import type { ChatAttachmentPayload, ChatMessageAttachment } from "../types";
+import { drawZoomedVideoFrame } from "./cameraZoom";
 
 export const MAX_ATTACHMENTS_PER_MESSAGE = 3;
 export const MAX_BINARY_ATTACHMENT_BYTES = Math.floor(2.8 * 1024 * 1024);
@@ -416,7 +417,8 @@ export function pickSupportedAudioMimeType(): string {
 
 export function prepareCameraSnapshotAttachment(
   videoEl: HTMLVideoElement | null,
-  label: string
+  label: string,
+  digitalScale = 1
 ): PreparedAttachment | null {
   if (!videoEl || videoEl.readyState < 2) return null;
   const vw = videoEl.videoWidth || 640;
@@ -432,7 +434,7 @@ export function prepareCameraSnapshotAttachment(
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
 
-  ctx.drawImage(videoEl, 0, 0, targetWidth, targetHeight);
+  drawZoomedVideoFrame(ctx, videoEl, targetWidth, targetHeight, digitalScale);
   const dataUrl = canvas.toDataURL("image/jpeg", 0.78);
   const commaIdx = dataUrl.indexOf(",");
   if (commaIdx < 0) return null;
