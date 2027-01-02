@@ -12,6 +12,7 @@ import {
   Bike,
   Camera,
   Car,
+  ClipboardPaste,
   Compass,
   ExternalLink,
   Eye,
@@ -44,15 +45,20 @@ import {
 import {
   buildGoogleMapsDirectionsUrl,
   buildGoogleMapsLocationUrl,
+  buildGoogleMapsSearchUrl,
   buildOpenStreetMapUrl,
   buildWazeNavigateUrl,
+  extractCoordsFromTextOrUrl,
   fetchOsrmRoute,
   formatDistance,
   formatDuration,
   haversineMeters,
   headingToCardinal,
+  isShortOrExternalMapUrl,
+  resolveMapInputToPlace,
   reverseGeocodeGps,
   searchGeoPlaces,
+  searchGoogleMapsGrounded,
   type GeoPlace,
   type GpsFix,
   type NavMode,
@@ -144,6 +150,9 @@ export function NavigationModal({
   const [destSearching, setDestSearching] = useState(false);
   const [destResults, setDestResults] = useState<GeoPlace[]>([]);
   const [destination, setDestination] = useState<GeoPlace | null>(null);
+  const [gmSearching, setGmSearching] = useState(false);
+  const [gmLinks, setGmLinks] = useState<Array<{ name: string; url: string }>>([]);
+  const [gmNotice, setGmNotice] = useState<string | null>(null);
 
   const [navMode, setNavMode] = useState<NavMode>("driving");
   const [route, setRoute] = useState<NavRoute | null>(null);
@@ -641,19 +650,57 @@ export function NavigationModal({
     };
   }, [autoGuide, cameraReady, needsCamera, open, runCameraGuidance]);
 
-  const handleOriginSearch = async (e: FormEvent) => {
-    e.preventDefault();
-    const q = originQuery.trim();
+  const resolveOrSearchOrigin = async (rawValue: string) => {
+    const q = rawValue.trim();
     if (q.length < 2 || originSearching) return;
     setOriginSearching(true);
     setOriginError(null);
+
+    const resolved = await resolveMapInputToPlace(q, lang);
+    if (!mountedRef.current) return;
+    if (resolved.matchedCoords) {
+      setOriginSearching(false);
+      if (resolved.place) {
+        handleSelectOrigin(resolved.place);
+      } else {
+        setOriginError(
+          resolved.error ||
+            (isFr ? "Coordonnées invalides." : "تعذّر قراءة الإحداثيات.")
+        );
+      }
+      return;
+    }
+
     const results = await searchGeoPlaces(q, lang, gpsFix);
     if (!mountedRef.current) return;
     setOriginSearching(false);
     setOriginResults(results);
     if (results.length === 0) {
       setOriginError(
-        isFr ? "Aucun point de départ trouvé." : "لم يُعثر على عنوان البداية."
+        isFr
+          ? "Adresse introuvable. Collez des coordonnées ou un lien Google Maps."
+          : "لم يُعثر على العنوان. الصق الإحداثيات أو رابط Google Maps مباشرة."
+      );
+    }
+  };
+
+  const handleOriginSearch = async (e: FormEvent) => {
+    e.preventDefault();
+    await resolveOrSearchOrigin(originQuery);
+  };
+
+  const handlePasteOrigin = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text.trim()) return;
+      setOriginMode("custom");
+      setOriginQuery(text.trim());
+      await resolveOrSearchOrigin(text.trim());
+    } catch {
+      setOriginError(
+        isFr
+          ? "Collez manuellement dans le champ ci-dessus."
+          : "اضغط مطولاً داخل الخانة واختر «لصق»."
       );
     }
   };
@@ -673,19 +720,56 @@ export function NavigationModal({
     }
   };
 
-  const handleDestSearch = async (e: FormEvent) => {
-    e.preventDefault();
-    const q = destQuery.trim();
+  const resolveOrSearchDest = async (rawValue: string) => {
+    const q = rawValue.trim();
     if (q.length < 2 || destSearching) return;
     setDestSearching(true);
     setRouteError(null);
+
+    const resolved = await resolveMapInputToPlace(q, lang);
+    if (!mountedRef.current) return;
+    if (resolved.matchedCoords) {
+      setDestSearching(false);
+      if (resolved.place) {
+        handleSelectDestination(resolved.place);
+      } else {
+        setRouteError(
+          resolved.error ||
+            (isFr ? "Coordonnées invalides." : "تعذّر قراءة الإحداثيات.")
+        );
+      }
+      return;
+    }
+
     const results = await searchGeoPlaces(q, lang, effectiveOrigin ?? gpsFix);
     if (!mountedRef.current) return;
     setDestSearching(false);
     setDestResults(results);
     if (results.length === 0) {
       setRouteError(
-        isFr ? "Aucune destination trouvée." : "لم يُعثر على نتائج لهذه الوجهة."
+        isFr
+          ? "Adresse introuvable. Collez des coordonnées ou un lien Google Maps."
+          : "لم يُعثر على العنوان. الصق الإحداثيات أو رابط Google Maps مباشرة."
+      );
+    }
+  };
+
+  const handleDestSearch = async (e: FormEvent) => {
+    e.preventDefault();
+    await resolveOrSearchDest(destQuery);
+  };
+
+  const handlePasteDest = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text.trim()) return;
+      setDestQuery(text.trim());
+      await resolveOrSearchDest(text.trim());
+    } catch {
+      setRouteError(
+        isFr
+          ? "Collez manuellement dans le champ ci-dessus."
+          : "اضغط مطولاً داخل الخانة واختر «لصق»."
       );
     }
   };
@@ -694,6 +778,8 @@ export function NavigationModal({
     setDestination(place);
     onDestinationChange?.(place);
     setDestResults([]);
+    setGmLinks([]);
+    setGmNotice(null);
     setDestQuery(place.name);
     setRouteError(null);
     lastRoutedRef.current = null;
@@ -701,6 +787,100 @@ export function NavigationModal({
       void calculateRoute(place, navMode, effectiveOrigin);
     }
   };
+
+  const handleGroundedGoogleSearch = async () => {
+    const q = destQuery.trim();
+    if (q.length < 2 || gmSearching) return;
+    setGmSearching(true);
+    setGmNotice(null);
+    setGmLinks([]);
+    const res = await searchGoogleMapsGrounded(q, lang, effectiveOrigin ?? gpsFix);
+    if (!mountedRef.current) return;
+    setGmSearching(false);
+    if (res.error) {
+      setGmNotice(res.error);
+      return;
+    }
+    if (res.places.length > 0) {
+      setDestResults((prev) => {
+        const merged = [...res.places];
+        for (const p of prev) {
+          if (
+            !merged.some(
+              (m) =>
+                Math.abs(m.lat - p.lat) < 0.0008 &&
+                Math.abs(m.lng - p.lng) < 0.0008
+            )
+          ) {
+            merged.push(p);
+          }
+        }
+        return merged.slice(0, 8);
+      });
+    }
+    if (res.links.length > 0) {
+      setGmLinks(res.links);
+    } else if (res.places.length === 0) {
+      setGmNotice(
+        isFr
+          ? "Aucun résultat Google Maps trouvé. Essayez le bouton « Ouvrir dans Google Maps »."
+          : "لم يُعثر على نتائج عبر Google Maps. جرّب زر «فتح في Google Maps»."
+      );
+    }
+  };
+
+  // Live debounced autocomplete for origin input (like Google Maps)
+  useEffect(() => {
+    if (!open || navPhase !== "plan" || originMode !== "custom") return;
+    const q = originQuery.trim();
+    if (
+      q.length < 2 ||
+      q === customOrigin?.name ||
+      extractCoordsFromTextOrUrl(q) ||
+      isShortOrExternalMapUrl(q)
+    ) {
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void searchGeoPlaces(q, lang, gpsFix).then((results) => {
+        if (!cancelled && mountedRef.current && results.length > 0) {
+          setOriginResults(results);
+        }
+      });
+    }, 350);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [customOrigin?.name, gpsFix, lang, navPhase, open, originMode, originQuery]);
+
+  // Live debounced autocomplete for destination input (like Google Maps)
+  useEffect(() => {
+    if (!open || navPhase !== "plan") return;
+    const q = destQuery.trim();
+    if (
+      q.length < 2 ||
+      q === destination?.name ||
+      extractCoordsFromTextOrUrl(q) ||
+      isShortOrExternalMapUrl(q)
+    ) {
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void searchGeoPlaces(q, lang, effectiveOrigin ?? gpsFix).then((results) => {
+        if (!cancelled && mountedRef.current && results.length > 0) {
+          setDestResults(results);
+          setRouteError(null);
+        }
+      });
+    }, 350);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [destQuery, destination?.name, effectiveOrigin, gpsFix, lang, navPhase, open]);
 
   const handleSwapPoints = () => {
     if (!destination || !customOrigin) return;
@@ -1066,13 +1246,33 @@ export function NavigationModal({
                     type="text"
                     value={originQuery}
                     onChange={(e) => setOriginQuery(e.target.value)}
+                    onPaste={(e) => {
+                      const pasted = e.clipboardData?.getData("text") || "";
+                      if (
+                        extractCoordsFromTextOrUrl(pasted) ||
+                        isShortOrExternalMapUrl(pasted)
+                      ) {
+                        e.preventDefault();
+                        setOriginQuery(pasted.trim());
+                        void resolveOrSearchOrigin(pasted.trim());
+                      }
+                    }}
                     placeholder={
                       isFr
-                        ? "Adresse de départ..."
-                        : "اكتب نقطة الانطلاق (حي، شارع، مدينة...)"
+                        ? "Adresse, 33.5731,-7.5898 ou lien Google Maps"
+                        : "عنوان، أو إحداثيات 33.5731,-7.5898 أو رابط Maps"
                     }
-                    className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-white/20 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 min-h-[38px]"
+                    className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-950 border border-white/20 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 min-h-[38px]"
                   />
+                  <button
+                    type="button"
+                    onClick={() => void handlePasteOrigin()}
+                    title={isFr ? "Coller coordonnées" : "لصق الإحداثيات أو الرابط"}
+                    aria-label={isFr ? "Coller" : "لصق"}
+                    className="min-h-[38px] min-w-[38px] rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/20 flex items-center justify-center shrink-0"
+                  >
+                    <ClipboardPaste className="w-4 h-4 text-emerald-300" />
+                  </button>
                   <button
                     type="submit"
                     disabled={originSearching || originQuery.trim().length < 2}
@@ -1086,6 +1286,11 @@ export function NavigationModal({
                     )}
                   </button>
                 </form>
+                {customOrigin && (
+                  <p className="text-[10px] font-mono text-emerald-300/90 px-1" dir="ltr">
+                    {customOrigin.lat.toFixed(5)}, {customOrigin.lng.toFixed(5)}
+                  </p>
+                )}
                 {originError && (
                   <p className="text-[11px] text-amber-300">{originError}</p>
                 )}
@@ -1136,13 +1341,33 @@ export function NavigationModal({
                 type="text"
                 value={destQuery}
                 onChange={(e) => setDestQuery(e.target.value)}
+                onPaste={(e) => {
+                  const pasted = e.clipboardData?.getData("text") || "";
+                  if (
+                    extractCoordsFromTextOrUrl(pasted) ||
+                    isShortOrExternalMapUrl(pasted)
+                  ) {
+                    e.preventDefault();
+                    setDestQuery(pasted.trim());
+                    void resolveOrSearchDest(pasted.trim());
+                  }
+                }}
                 placeholder={
                   isFr
-                    ? "Destination (rue, lieu, ville...)"
-                    : "اكتب الوجهة (شارع، معلم، مدينة...)"
+                    ? "Lien Google Maps, 33.5731,-7.5898 ou adresse"
+                    : "الصق إحداثيات/رابط Google Maps أو اكتب العنوان"
                 }
-                className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-white/20 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500 min-h-[40px]"
+                className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-950 border border-white/20 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500 min-h-[40px]"
               />
+              <button
+                type="button"
+                onClick={() => void handlePasteDest()}
+                title={isFr ? "Coller coordonnées" : "لصق الإحداثيات أو الرابط"}
+                aria-label={isFr ? "Coller" : "لصق"}
+                className="min-h-[40px] min-w-[40px] rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/20 flex items-center justify-center shrink-0"
+              >
+                <ClipboardPaste className="w-4 h-4 text-sky-300" />
+              </button>
               <button
                 type="submit"
                 disabled={destSearching || destQuery.trim().length < 2}
@@ -1157,44 +1382,127 @@ export function NavigationModal({
               </button>
             </form>
 
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <a
+                href={buildGoogleMapsSearchUrl(destQuery, effectiveOrigin ?? gpsFix)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-700/90 hover:bg-blue-600 text-[10px] font-bold text-white"
+              >
+                <ExternalLink className="w-3 h-3 shrink-0" />
+                <span>
+                  {destQuery.trim().length >= 2
+                    ? isFr
+                      ? "Chercher sur Google Maps"
+                      : "ابحث في Google Maps"
+                    : isFr
+                      ? "Ouvrir Google Maps"
+                      : "افتح Google Maps"}
+                </span>
+              </a>
+              <button
+                type="button"
+                disabled={gmSearching || destQuery.trim().length < 2}
+                onClick={() => void handleGroundedGoogleSearch()}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-45 border border-sky-400/35 text-[10px] font-bold text-sky-200"
+              >
+                {gmSearching ? (
+                  <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                ) : (
+                  <MapPin className="w-3 h-3 shrink-0" />
+                )}
+                <span>
+                  {isFr ? "Google Maps (IA)" : "جلب من Google Maps"}
+                </span>
+              </button>
+            </div>
+
+            <p className="text-[10px] text-slate-400 leading-snug">
+              {isFr
+                ? "Astuce : si une rue ou boutique est absente, cherchez-la sur Google Maps, copiez son lien ou ses coordonnées puis cliquez sur Coller."
+                : "إذا لم تجد زقاقاً أو محلاً صغيراً: اضغط «ابحث في Google Maps» ثم انسخ رابط المكان أو إحداثياته واضغط زر اللصق."}
+            </p>
+
+            {gmNotice && (
+              <p className="text-[11px] text-amber-300 leading-snug">{gmNotice}</p>
+            )}
+
+            {routeError && !destination && (
+              <p className="text-[11px] text-amber-300">{routeError}</p>
+            )}
+
             {destResults.length > 0 && (
-              <div className="rounded-xl bg-slate-950 border border-white/15 divide-y divide-white/10 max-h-36 overflow-y-auto">
+              <div className="rounded-xl bg-slate-950 border border-white/15 divide-y divide-white/10 max-h-44 overflow-y-auto">
                 {destResults.map((place) => (
                   <button
                     key={place.id}
                     type="button"
                     onClick={() => handleSelectDestination(place)}
-                    className="w-full text-start px-3 py-2 hover:bg-slate-800 transition-colors"
+                    className="w-full text-start px-3 py-2 hover:bg-slate-800 transition-colors flex items-center justify-between gap-2"
                   >
-                    <p className="text-xs font-semibold text-white truncate">
-                      {place.name}
-                    </p>
-                    <p className="text-[10px] text-slate-400 truncate">
-                      {place.displayName}
-                    </p>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-white truncate">
+                        {place.name}
+                      </p>
+                      <p className="text-[10px] text-slate-400 truncate">
+                        {place.displayName}
+                      </p>
+                    </div>
+                    {place.source === "google_maps" && (
+                      <span className="text-[9px] font-bold text-blue-300 border border-blue-400/40 rounded px-1.5 py-0.5 shrink-0">
+                        Maps
+                      </span>
+                    )}
                   </button>
                 ))}
               </div>
             )}
 
+            {gmLinks.length > 0 && (
+              <div className="rounded-xl bg-blue-950/40 border border-blue-500/30 p-2 space-y-1">
+                <p className="text-[10px] font-bold text-blue-200">
+                  {isFr ? "Liens Google Maps vérifiés :" : "روابط Google Maps المباشرة:"}
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {gmLinks.map((lnk) => (
+                    <a
+                      key={lnk.url}
+                      href={lnk.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-blue-800/70 hover:bg-blue-700 text-[10px] text-white"
+                    >
+                      <ExternalLink className="w-3 h-3 shrink-0" />
+                      <span className="truncate max-w-[180px]">{lnk.name}</span>
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {destination && (
-              <div className="px-3 py-1.5 rounded-xl bg-sky-950/60 border border-sky-500/35 flex items-center justify-between gap-2 text-[11px]">
-                <span className="text-sky-100 font-semibold truncate">
-                  {destination.name}
-                </span>
-                {routeLoading ? (
-                  <span className="inline-flex items-center gap-1 text-sky-300 shrink-0">
-                    <Loader2 className="w-3 h-3 animate-spin" />
-                    <span>{isFr ? "Calcul..." : "جارٍ الحساب..."}</span>
+              <div className="px-3 py-1.5 rounded-xl bg-sky-950/60 border border-sky-500/35 space-y-0.5">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="text-sky-100 font-semibold truncate">
+                    {destination.name}
                   </span>
-                ) : route && remainingDistanceMeters !== null ? (
-                  <span className="font-mono font-bold text-emerald-300 shrink-0">
-                    {formatDistance(remainingDistanceMeters, lang)} ·{" "}
-                    {formatDuration(route.durationSeconds, lang)}
-                  </span>
-                ) : routeError ? (
-                  <span className="text-amber-300 shrink-0">{routeError}</span>
-                ) : null}
+                  {routeLoading ? (
+                    <span className="inline-flex items-center gap-1 text-sky-300 shrink-0">
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      <span>{isFr ? "Calcul..." : "جارٍ الحساب..."}</span>
+                    </span>
+                  ) : route && remainingDistanceMeters !== null ? (
+                    <span className="font-mono font-bold text-emerald-300 shrink-0">
+                      {formatDistance(remainingDistanceMeters, lang)} ·{" "}
+                      {formatDuration(route.durationSeconds, lang)}
+                    </span>
+                  ) : routeError ? (
+                    <span className="text-amber-300 shrink-0">{routeError}</span>
+                  ) : null}
+                </div>
+                <p className="text-[10px] font-mono text-sky-300/80" dir="ltr">
+                  {destination.lat.toFixed(5)}, {destination.lng.toFixed(5)}
+                </p>
               </div>
             )}
           </div>

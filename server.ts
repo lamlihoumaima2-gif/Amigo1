@@ -5628,9 +5628,9 @@ async function createServer() {
     }
   });
 
-  // Free Place Search (OpenStreetMap Nominatim — zero API key required)
+  // Multi-source Free Address & Street Search (Photon fuzzy + Arabic prefix normalization + Nominatim — zero API key required)
   app.get("/api/geo/search", async (req, res) => {
-    const q = sanitizeString(req.query.q, 140);
+    const q = sanitizeString(req.query.q, 160);
     const lang: Lang = req.query.lang === "fr" ? "fr" : "ar";
     const nearLat = Number(req.query.lat);
     const nearLng = Number(req.query.lng);
@@ -5638,63 +5638,556 @@ async function createServer() {
       res.json({ places: [] });
       return;
     }
-    try {
-      const hasNear =
-        Number.isFinite(nearLat) &&
-        Number.isFinite(nearLng) &&
-        Math.abs(nearLat) <= 90 &&
-        Math.abs(nearLng) <= 180;
-      const viewbox = hasNear
-        ? `&viewbox=${(nearLng - 0.6).toFixed(4)},${(nearLat + 0.6).toFixed(4)},${(
-            nearLng + 0.6
-          ).toFixed(4)},${(nearLat - 0.6).toFixed(4)}&bounded=0`
-        : "";
-      const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q=${encodeURIComponent(
-        q
-      )}${viewbox}`;
-      const upstream = await withTimeout(
-        fetch(url, {
-          headers: {
-            "User-Agent": "AMIGO1-Assistant/1.0",
-            "Accept-Language": lang === "fr" ? "fr,ar,en" : "ar,fr,en",
-          },
-        }),
-        9000,
-        "GeoSearch"
-      );
-      if (!upstream.ok) {
-        res.status(upstream.status).json({ places: [] });
-        return;
-      }
-      const list = (await upstream.json()) as Array<{
-        place_id?: number;
-        display_name?: string;
-        name?: string;
-        lat?: string;
-        lon?: string;
-        type?: string;
-      }>;
-      const places = (Array.isArray(list) ? list : [])
-        .map((item) => {
-          const lat = Number(item.lat);
-          const lng = Number(item.lon);
-          if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-          return {
-            id: String(item.place_id ?? `${lat},${lng}`),
-            name:
-              sanitizeString(item.name, 100) ||
-              sanitizeString(item.display_name, 90).split(",")[0] ||
-              q,
-            displayName: sanitizeString(item.display_name, 220),
+
+    const hasNear =
+      Number.isFinite(nearLat) &&
+      Number.isFinite(nearLng) &&
+      Math.abs(nearLat) <= 90 &&
+      Math.abs(nearLng) <= 180;
+
+    type SearchPlace = {
+      id: string;
+      name: string;
+      displayName: string;
+      lat: number;
+      lng: number;
+      source: "photon" | "nominatim";
+    };
+
+    const stripArabicPrefix = (text: string): string =>
+      text
+        .replace(
+          /^(?:حي|شارع|زنقة|درب|طريق|ساحة|إقامة|مجمع|تجزئة|مقاطعة|بلدية|عمالة)\s+/u,
+          ""
+        )
+        .trim();
+
+    const strippedQuery = stripArabicPrefix(q);
+    const shouldRunStripped =
+      strippedQuery.length >= 2 && strippedQuery !== q;
+
+    const fetchPhoton = async (queryText: string): Promise<SearchPlace[]> => {
+      try {
+        const bias = hasNear
+          ? `&lat=${nearLat.toFixed(5)}&lon=${nearLng.toFixed(5)}`
+          : "";
+        const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(
+          queryText
+        )}&limit=6${bias}`;
+        const upstream = await withTimeout(
+          fetch(url, {
+            headers: {
+              "User-Agent": "AMIGO1-Assistant/1.0",
+              "Accept-Language": lang === "fr" ? "fr,ar,en" : "ar,fr,en",
+            },
+          }),
+          6000,
+          "PhotonSearch"
+        );
+        if (!upstream.ok) return [];
+        const data = (await upstream.json()) as {
+          features?: Array<{
+            geometry?: { coordinates?: [number, number] };
+            properties?: {
+              osm_id?: number;
+              osm_type?: string;
+              name?: string;
+              street?: string;
+              housenumber?: string;
+              district?: string;
+              locality?: string;
+              city?: string;
+              county?: string;
+              state?: string;
+              country?: string;
+            };
+          }>;
+        };
+        const out: SearchPlace[] = [];
+        for (const f of data.features ?? []) {
+          const coords = f.geometry?.coordinates;
+          if (!Array.isArray(coords) || coords.length < 2) continue;
+          const lng = Number(coords[0]);
+          const lat = Number(coords[1]);
+          if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+          const p = f.properties ?? {};
+          const streetLine = [p.housenumber, p.street].filter(Boolean).join(" ");
+          const primaryName =
+            sanitizeString(p.name, 110) ||
+            sanitizeString(streetLine, 110) ||
+            sanitizeString(p.district || p.locality, 100) ||
+            sanitizeString(p.city, 90) ||
+            queryText;
+          const displayParts = [
+            primaryName,
+            p.street && p.street !== primaryName ? p.street : "",
+            p.district && p.district !== primaryName ? p.district : "",
+            p.city && p.city !== primaryName ? p.city : "",
+            p.state && p.state !== p.city ? p.state : "",
+            p.country || "",
+          ].filter((s): s is string => typeof s === "string" && s.trim().length > 0);
+          out.push({
+            id: `ph:${p.osm_type ?? "n"}${p.osm_id ?? `${lat.toFixed(5)},${lng.toFixed(5)}`}`,
+            name: primaryName,
+            displayName: sanitizeString(displayParts.join("، "), 220),
             lat,
             lng,
+            source: "photon",
+          });
+        }
+        return out;
+      } catch {
+        return [];
+      }
+    };
+
+    const fetchNominatim = async (queryText: string): Promise<SearchPlace[]> => {
+      try {
+        const viewbox = hasNear
+          ? `&viewbox=${(nearLng - 0.8).toFixed(4)},${(nearLat + 0.8).toFixed(4)},${(
+              nearLng + 0.8
+            ).toFixed(4)},${(nearLat - 0.8).toFixed(4)}&bounded=0`
+          : "";
+        const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&addressdetails=1&q=${encodeURIComponent(
+          queryText
+        )}${viewbox}`;
+        const upstream = await withTimeout(
+          fetch(url, {
+            headers: {
+              "User-Agent": "AMIGO1-Assistant/1.0",
+              "Accept-Language": lang === "fr" ? "fr,ar,en" : "ar,fr,en",
+            },
+          }),
+          7000,
+          "GeoSearch"
+        );
+        if (!upstream.ok) return [];
+        const list = (await upstream.json()) as Array<{
+          place_id?: number;
+          display_name?: string;
+          name?: string;
+          lat?: string;
+          lon?: string;
+        }>;
+        return (Array.isArray(list) ? list : [])
+          .map((item) => {
+            const lat = Number(item.lat);
+            const lng = Number(item.lon);
+            if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+            return {
+              id: `nm:${String(item.place_id ?? `${lat.toFixed(5)},${lng.toFixed(5)}`)}`,
+              name:
+                sanitizeString(item.name, 100) ||
+                sanitizeString(item.display_name, 90).split(",")[0] ||
+                queryText,
+              displayName: sanitizeString(item.display_name, 220),
+              lat,
+              lng,
+              source: "nominatim" as const,
+            };
+          })
+          .filter((x): x is NonNullable<typeof x> => x !== null);
+      } catch {
+        return [];
+      }
+    };
+
+    const tasks: Array<Promise<SearchPlace[]>> = [
+      fetchPhoton(q),
+      fetchNominatim(q),
+    ];
+    if (shouldRunStripped) {
+      tasks.push(fetchPhoton(strippedQuery));
+    }
+
+    const batches = await Promise.all(tasks);
+    const merged: SearchPlace[] = [];
+    for (const batch of batches) {
+      for (const item of batch) {
+        const dup = merged.some(
+          (m) =>
+            Math.abs(m.lat - item.lat) < 0.0008 &&
+            Math.abs(m.lng - item.lng) < 0.0008
+        );
+        if (!dup) merged.push(item);
+      }
+    }
+
+    res.json({ places: merged.slice(0, 8) });
+  });
+
+  // Google Maps Grounded Place Search via Gemini Interactions API
+  app.post("/api/geo/google-search", async (req, res) => {
+    const q = sanitizeString(req.body?.q, 180);
+    const lang: Lang = req.body?.lang === "fr" ? "fr" : "ar";
+    const nearLat = Number(req.body?.lat);
+    const nearLng = Number(req.body?.lng);
+    if (!q || q.length < 2) {
+      res.json({ places: [], links: [] });
+      return;
+    }
+    if (!process.env.GEMINI_API_KEY?.trim()) {
+      res.status(503).json({
+        error:
+          lang === "fr"
+            ? "Clé Gemini non configurée pour la recherche Google Maps."
+            : "مفتاح Gemini غير متوفر حالياً للبحث عبر Google Maps.",
+      });
+      return;
+    }
+
+    const hasNear =
+      Number.isFinite(nearLat) &&
+      Number.isFinite(nearLng) &&
+      Math.abs(nearLat) <= 90 &&
+      Math.abs(nearLng) <= 180;
+
+    try {
+      const mapsTool: {
+        type: "google_maps";
+        latitude?: number;
+        longitude?: number;
+      } = hasNear
+        ? { type: "google_maps", latitude: nearLat, longitude: nearLng }
+        : { type: "google_maps" };
+
+      const interaction = await withTimeout(
+        ai.interactions.create({
+          model: "gemini-helium",
+          input:
+            lang === "fr"
+              ? `Trouve l'adresse exacte sur Google Maps pour : ${q}`
+              : `ابحث عن العنوان الدقيق على Google Maps لهذا المكان: ${q}`,
+          tools: [mapsTool],
+          store: false,
+        }),
+        14000,
+        "GeminiMapsGrounding"
+      );
+
+      const linksByUrl = new Map<string, { name: string; url: string }>();
+      for (const step of (interaction.steps ?? []) as Array<Record<string, unknown>>) {
+        if (step.type === "google_maps_result" && Array.isArray(step.result)) {
+          for (const group of step.result as Array<Record<string, unknown>>) {
+            const placeList = Array.isArray(group.places) ? group.places : [];
+            for (const p of placeList as Array<Record<string, unknown>>) {
+              const url = typeof p.url === "string" ? p.url : "";
+              const name =
+                typeof p.name === "string" && p.name.trim() ? p.name.trim() : q;
+              if (url && !linksByUrl.has(url)) {
+                linksByUrl.set(url, { name, url });
+              }
+            }
+          }
+        } else if (step.type === "model_output" && Array.isArray(step.content)) {
+          for (const block of step.content as Array<Record<string, unknown>>) {
+            if (block.type === "text" && Array.isArray(block.annotations)) {
+              for (const ann of block.annotations as Array<Record<string, unknown>>) {
+                const url = typeof ann.url === "string" ? ann.url : "";
+                if (!url || linksByUrl.has(url)) continue;
+                if (ann.type === "place_citation") {
+                  linksByUrl.set(url, {
+                    name:
+                      typeof ann.name === "string" && ann.name.trim()
+                        ? ann.name.trim()
+                        : q,
+                    url,
+                  });
+                } else if (ann.type === "url_citation") {
+                  linksByUrl.set(url, {
+                    name:
+                      typeof ann.title === "string" && ann.title.trim()
+                        ? ann.title.trim()
+                        : q,
+                    url,
+                  });
+                }
+              }
+            }
+          }
+        }
+      }
+
+      const links = Array.from(linksByUrl.values()).slice(0, 6);
+      const places: Array<{
+        id: string;
+        name: string;
+        displayName: string;
+        lat: number;
+        lng: number;
+        source: "google_maps";
+        googleMapsUrl: string;
+      }> = [];
+
+      // Try extracting real coordinates from each grounded Google Maps URL (first 4)
+      for (const link of links.slice(0, 4)) {
+        const match =
+          link.url.match(/!3d(-?\d{1,2}(?:\.\d+)?)!4d(-?\d{1,3}(?:\.\d+)?)/) ||
+          link.url.match(/[?&](?:q|query|ll)=(-?\d{1,2}(?:\.\d+)?)[,\s]+(-?\d{1,3}(?:\.\d+)?)/i) ||
+          link.url.match(/@(-?\d{1,2}(?:\.\d+)?),\s*(-?\d{1,3}(?:\.\d+)?)/);
+        if (match) {
+          const lat = Number(match[1]);
+          const lng = Number(match[2]);
+          if (
+            Number.isFinite(lat) &&
+            Number.isFinite(lng) &&
+            Math.abs(lat) <= 90 &&
+            Math.abs(lng) <= 180
+          ) {
+            places.push({
+              id: `gm:${lat.toFixed(5)},${lng.toFixed(5)}`,
+              name: link.name,
+              displayName: `${link.name} (Google Maps)`,
+              lat,
+              lng,
+              source: "google_maps",
+              googleMapsUrl: link.url,
+            });
+            continue;
+          }
+        }
+        // Fallback: resolve the grounded official place name via Photon so we get a real pin on the map
+        try {
+          const bias = hasNear
+            ? `&lat=${nearLat.toFixed(5)}&lon=${nearLng.toFixed(5)}`
+            : "";
+          const pr = await withTimeout(
+            fetch(
+              `https://photon.komoot.io/api/?q=${encodeURIComponent(
+                link.name
+              )}&limit=1${bias}`,
+              { headers: { "User-Agent": "AMIGO1-Assistant/1.0" } }
+            ),
+            4000,
+            "GroundedPhotonResolve"
+          );
+          if (pr.ok) {
+            const pj = (await pr.json()) as {
+              features?: Array<{ geometry?: { coordinates?: [number, number] } }>;
+            };
+            const coords = pj.features?.[0]?.geometry?.coordinates;
+            if (Array.isArray(coords) && coords.length >= 2) {
+              places.push({
+                id: `gm:${coords[1].toFixed(5)},${coords[0].toFixed(5)}`,
+                name: link.name,
+                displayName: `${link.name} (Google Maps)`,
+                lat: coords[1],
+                lng: coords[0],
+                source: "google_maps",
+                googleMapsUrl: link.url,
+              });
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      res.json({
+        places,
+        links,
+        summary: sanitizeString(interaction.output_text || "", 400),
+      });
+    } catch (err: unknown) {
+      const status = (err as { status?: number })?.status;
+      const msg = String((err as { message?: string })?.message || "");
+      const isQuota =
+        status === 429 ||
+        msg.includes("429") ||
+        msg.toLowerCase().includes("quota");
+      res.status(isQuota ? 429 : 502).json({
+        quotaExceeded: isQuota,
+        places: [],
+        links: [],
+        error: isQuota
+          ? lang === "fr"
+            ? "Quota Gemini dépassé pour la recherche Google Maps. Ouvrez Google Maps directement, copiez le lien ou les coordonnées et collez-les ici."
+            : "تم استهلاك حصة Gemini للبحث المباشر عبر Google Maps حالياً. اضغط «فتح في Google Maps» أدناه، انسخ رابط المكان أو إحداثياته والصقه هنا."
+          : lang === "fr"
+            ? "Recherche Google Maps indisponible pour le moment."
+            : "تعذّر البحث المباشر عبر Google Maps حالياً.",
+      });
+    }
+  });
+
+  // Resolve shortened Google Maps / Waze / Apple Maps / OSM share links into exact coordinates
+  app.post("/api/geo/resolve-link", async (req, res) => {
+    const lang: Lang = req.body?.lang === "fr" ? "fr" : "ar";
+    const rawUrl = sanitizeString(req.body?.url, 1200);
+    if (!rawUrl) {
+      res.status(400).json({
+        error: lang === "fr" ? "Lien invalide." : "الرابط غير صالح.",
+      });
+      return;
+    }
+
+    const isAllowedMapHost = (host: string): boolean => {
+      const h = host.toLowerCase();
+      if (
+        h === "maps.app.goo.gl" ||
+        h === "goo.gl" ||
+        h === "g.co" ||
+        h === "waze.com" ||
+        h === "www.waze.com" ||
+        h === "ul.waze.com" ||
+        h === "maps.apple.com" ||
+        h === "www.openstreetmap.org" ||
+        h === "osm.org"
+      ) {
+        return true;
+      }
+      return /^(?:www\.|maps\.)?google\.(?:com|fr|co\.ma|es|de|it|co\.uk|ca|com\.sa|ae|eg)$/.test(h);
+    };
+
+    const parseSafeMapUrl = (value: string): URL | null => {
+      try {
+        const parsed = new URL(value);
+        if (parsed.protocol !== "https:") return null;
+        if (parsed.username || parsed.password) return null;
+        if (parsed.port && parsed.port !== "443") return null;
+        if (!isAllowedMapHost(parsed.hostname)) return null;
+        return parsed;
+      } catch {
+        return null;
+      }
+    };
+
+    const validLatLng = (lat: number, lng: number): boolean =>
+      Number.isFinite(lat) &&
+      Number.isFinite(lng) &&
+      Math.abs(lat) <= 90 &&
+      Math.abs(lng) <= 180;
+
+    const extractCoords = (text: string): { lat: number; lng: number } | null => {
+      let decoded = text;
+      try {
+        decoded = decodeURIComponent(text);
+      } catch {
+        decoded = text;
+      }
+      const patterns: RegExp[] = [
+        /!3d(-?\d{1,2}(?:\.\d+)?)!4d(-?\d{1,3}(?:\.\d+)?)/,
+        /[?&]mlat=(-?\d{1,2}(?:\.\d+)?)(?:&[^#]*)?[?&]mlon=(-?\d{1,3}(?:\.\d+)?)/i,
+        /[?&](?:q|query|ll|destination|origin|center|sll|daddr)=(?:loc:)?\s*(-?\d{1,2}(?:\.\d+)?)\s*[,;\s]\s*(-?\d{1,3}(?:\.\d+)?)/i,
+        /@(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)/,
+        /#map=\d+\/(-?\d{1,2}(?:\.\d+)?)\/(-?\d{1,3}(?:\.\d+)?)/i,
+        /center=(-?\d{1,2}(?:\.\d+)?)%2C(-?\d{1,3}(?:\.\d+)?)/i,
+      ];
+      for (const re of patterns) {
+        const m = decoded.match(re) || text.match(re);
+        if (m) {
+          const lat = Number(m[1]);
+          const lng = Number(m[2]);
+          if (validLatLng(lat, lng)) return { lat, lng };
+        }
+      }
+      return null;
+    };
+
+    let current = parseSafeMapUrl(rawUrl);
+    if (!current) {
+      res.status(400).json({
+        error:
+          lang === "fr"
+            ? "Seuls les liens Google Maps, Waze, Apple Maps ou OpenStreetMap sont autorisés."
+            : "يُقبل فقط روابط Google Maps أو Waze أو Apple Maps أو OpenStreetMap.",
+      });
+      return;
+    }
+
+    try {
+      let coords = extractCoords(current.toString());
+      for (let hop = 0; !coords && hop < 5; hop++) {
+        const resp = await withTimeout(
+          fetch(current.toString(), {
+            method: "GET",
+            redirect: "manual",
+            headers: {
+              "User-Agent": "AMIGO1-Assistant/1.0",
+              Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+            },
+          }),
+          8000,
+          "GeoResolveLink"
+        );
+        const loc = resp.headers.get("location");
+        if (loc && resp.status >= 300 && resp.status < 400) {
+          const nextResolved = new URL(loc, current).toString();
+          coords = extractCoords(nextResolved);
+          const nextUrl = parseSafeMapUrl(nextResolved);
+          if (!nextUrl) break;
+          current = nextUrl;
+          continue;
+        }
+        const ct = resp.headers.get("content-type") || "";
+        if (resp.ok && (ct.includes("text/html") || ct.includes("text/plain"))) {
+          const rawText = await resp.text();
+          coords = extractCoords(rawText.slice(0, 180000));
+        }
+        break;
+      }
+
+      if (!coords) {
+        res.status(404).json({
+          error:
+            lang === "fr"
+              ? "Coordonnées introuvables dans ce lien. Copiez directement la latitude et la longitude."
+              : "تعذّر العثور على الإحداثيات داخل هذا الرابط. انسخ الإحداثيات الرقمية من Google Maps مباشرة.",
+        });
+        return;
+      }
+
+      const fallbackLabel = `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`;
+      let name = fallbackLabel;
+      let displayName = fallbackLabel;
+      try {
+        const revUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
+          coords.lat.toFixed(6)
+        )}&lon=${encodeURIComponent(coords.lng.toFixed(6))}&zoom=18&addressdetails=1`;
+        const revResp = await withTimeout(
+          fetch(revUrl, {
+            headers: {
+              "User-Agent": "AMIGO1-Assistant/1.0",
+              "Accept-Language": lang === "fr" ? "fr,ar,en" : "ar,fr,en",
+            },
+          }),
+          6000,
+          "GeoResolveReverse"
+        );
+        if (revResp.ok) {
+          const data = (await revResp.json()) as {
+            display_name?: string;
+            name?: string;
+            address?: Record<string, string>;
           };
-        })
-        .filter((x): x is NonNullable<typeof x> => x !== null)
-        .slice(0, 5);
-      res.json({ places });
+          const addr = data.address ?? {};
+          const shortParts = [
+            addr.road || addr.pedestrian || addr.neighbourhood || addr.suburb,
+            addr.city || addr.town || addr.village || addr.state,
+          ].filter((s): s is string => typeof s === "string" && s.trim().length > 0);
+          name =
+            shortParts.slice(0, 2).join("، ") ||
+            sanitizeString(data.name, 100) ||
+            fallbackLabel;
+          displayName = sanitizeString(data.display_name, 220) || fallbackLabel;
+        }
+      } catch {
+        // Keep exact coordinate label if reverse geocoding times out
+      }
+
+      res.json({
+        lat: coords.lat,
+        lng: coords.lng,
+        name,
+        displayName,
+      });
     } catch {
-      res.json({ places: [] });
+      res.status(502).json({
+        error:
+          lang === "fr"
+            ? "Impossible d'ouvrir ce lien pour le moment."
+            : "تعذّر فتح هذا الرابط حالياً. جرّب نسخ الإحداثيات الرقمية مباشرة.",
+      });
     }
   });
 

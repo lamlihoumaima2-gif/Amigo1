@@ -17,6 +17,8 @@ export interface GeoPlace {
   displayName: string;
   lat: number;
   lng: number;
+  source?: "photon" | "nominatim" | "google_maps" | "coords";
+  googleMapsUrl?: string;
 }
 
 export interface NavRouteStep {
@@ -107,6 +109,17 @@ export function buildGoogleMapsLocationUrl(fix: { lat: number; lng: number }): s
   return `https://www.google.com/maps/search/?api=1&query=${fix.lat.toFixed(6)},${fix.lng.toFixed(6)}`;
 }
 
+export function buildGoogleMapsSearchUrl(
+  query: string,
+  near?: { lat: number; lng: number } | null
+): string {
+  const clean = query.trim();
+  if (!clean) {
+    return near ? buildGoogleMapsLocationUrl(near) : "https://www.google.com/maps";
+  }
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(clean)}`;
+}
+
 export function buildWazeNavigateUrl(dest: { lat: number; lng: number }): string {
   return `https://waze.com/ul?ll=${dest.lat.toFixed(6)},${dest.lng.toFixed(6)}&navigate=yes`;
 }
@@ -177,6 +190,66 @@ export async function searchGeoPlaces(
     return Array.isArray(data.places) ? data.places : [];
   } catch {
     return [];
+  }
+}
+
+export async function searchGoogleMapsGrounded(
+  query: string,
+  lang: AppLang,
+  near?: { lat: number; lng: number } | null
+): Promise<{
+  places: GeoPlace[];
+  links: Array<{ name: string; url: string }>;
+  summary?: string;
+  error?: string;
+  quotaExceeded?: boolean;
+}> {
+  const clean = query.trim();
+  if (clean.length < 2) return { places: [], links: [] };
+  try {
+    const res = await fetch("/api/geo/google-search", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        q: clean,
+        lang,
+        lat: near?.lat,
+        lng: near?.lng,
+      }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      places?: GeoPlace[];
+      links?: Array<{ name: string; url: string }>;
+      summary?: string;
+      error?: string;
+      quotaExceeded?: boolean;
+    };
+    if (!res.ok) {
+      return {
+        places: [],
+        links: [],
+        quotaExceeded: res.status === 429 || Boolean(data.quotaExceeded),
+        error:
+          data.error ||
+          (lang === "fr"
+            ? "Recherche Google Maps indisponible actuellement."
+            : "البحث المباشر عبر Google Maps غير متاح حالياً."),
+      };
+    }
+    return {
+      places: Array.isArray(data.places) ? data.places : [],
+      links: Array.isArray(data.links) ? data.links : [],
+      summary: data.summary,
+    };
+  } catch {
+    return {
+      places: [],
+      links: [],
+      error:
+        lang === "fr"
+          ? "Erreur réseau."
+          : "خطأ في الاتصال بالشبكة.",
+    };
   }
 }
 
@@ -259,3 +332,260 @@ export function formatGpsForContext(
   ];
   return parts.filter(Boolean).join(" | ");
 }
+
+function normalizeDigitAndPunct(raw: string): string {
+  return raw
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/٫/g, ".")
+    .replace(/،/g, ",")
+    .replace(/；/g, ";")
+    .replace(/[′’]/g, "'")
+    .replace(/[″”]/g, '"')
+    .replace(/−/g, "-")
+    .trim();
+}
+
+function isValidLatLng(lat: number, lng: number): boolean {
+  return (
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    Math.abs(lat) <= 90 &&
+    Math.abs(lng) <= 180
+  );
+}
+
+function parseDmsPart(
+  deg: string,
+  min: string,
+  sec: string,
+  dir: string
+): number | null {
+  const d = Number(deg);
+  const m = Number(min || "0");
+  const s = Number(sec || "0");
+  if (!Number.isFinite(d) || !Number.isFinite(m) || !Number.isFinite(s)) {
+    return null;
+  }
+  let val = Math.abs(d) + m / 60 + s / 3600;
+  const upper = dir.toUpperCase();
+  if (upper === "S" || upper === "W") val = -val;
+  return val;
+}
+
+export function extractCoordsFromTextOrUrl(
+  rawInput: string
+): { lat: number; lng: number } | null {
+  const raw = normalizeDigitAndPunct(rawInput);
+  if (!raw) return null;
+
+  // 1. Decode URL safely if it looks URL-encoded
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    decoded = raw;
+  }
+
+  // 2. Google Maps exact pin format (!3d<lat>!4d<lng>) — highest precision!
+  const pinMatch = decoded.match(
+    /!3d(-?\d{1,2}(?:\.\d+)?)!4d(-?\d{1,3}(?:\.\d+)?)/
+  );
+  if (pinMatch) {
+    const lat = Number(pinMatch[1]);
+    const lng = Number(pinMatch[2]);
+    if (isValidLatLng(lat, lng)) return { lat, lng };
+  }
+
+  // 3. OSM mlat / mlon query parameters
+  const osmMatch = decoded.match(
+    /[?&]mlat=(-?\d{1,2}(?:\.\d+)?)(?:&[^#]*)?[?&]mlon=(-?\d{1,3}(?:\.\d+)?)/i
+  );
+  if (osmMatch) {
+    const lat = Number(osmMatch[1]);
+    const lng = Number(osmMatch[2]);
+    if (isValidLatLng(lat, lng)) return { lat, lng };
+  }
+
+  // 4. URL query parameters: q=, query=, ll=, destination=, origin=, center=, sll=, daddr=
+  const queryParamMatch = decoded.match(
+    /[?&](?:q|query|ll|destination|origin|center|sll|daddr)=(?:loc:)?\s*(-?\d{1,2}(?:\.\d+)?)\s*[,;\s]\s*(-?\d{1,3}(?:\.\d+)?)/i
+  );
+  if (queryParamMatch) {
+    const lat = Number(queryParamMatch[1]);
+    const lng = Number(queryParamMatch[2]);
+    if (isValidLatLng(lat, lng)) return { lat, lng };
+  }
+
+  // 5. Google Maps /@lat,lng,zoom format
+  const atMatch = decoded.match(
+    /@(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)/
+  );
+  if (atMatch) {
+    const lat = Number(atMatch[1]);
+    const lng = Number(atMatch[2]);
+    if (isValidLatLng(lat, lng)) return { lat, lng };
+  }
+
+  // 6. OpenStreetMap hash format #map=zoom/lat/lng
+  const hashMapMatch = decoded.match(
+    /#map=\d+\/(-?\d{1,2}(?:\.\d+)?)\/(-?\d{1,3}(?:\.\d+)?)/i
+  );
+  if (hashMapMatch) {
+    const lat = Number(hashMapMatch[1]);
+    const lng = Number(hashMapMatch[2]);
+    if (isValidLatLng(lat, lng)) return { lat, lng };
+  }
+
+  // 7. geo: URI scheme (geo:33.5731,-7.5898)
+  const geoUriMatch = decoded.match(
+    /^geo:\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)/i
+  );
+  if (geoUriMatch) {
+    const lat = Number(geoUriMatch[1]);
+    const lng = Number(geoUriMatch[2]);
+    if (isValidLatLng(lat, lng)) return { lat, lng };
+  }
+
+  // 8. DMS format (e.g. 33°34'23.2"N 7°35'23.3"W)
+  const dmsRegex =
+    /(\d{1,3})[°\s]+(\d{1,2})['\s]+(\d{1,2}(?:\.\d+)?)["\s]*([NSns])[\s,;]+(\d{1,3})[°\s]+(\d{1,2})['\s]+(\d{1,2}(?:\.\d+)?)["\s]*([EWew])/;
+  const dmsMatch = decoded.match(dmsRegex);
+  if (dmsMatch) {
+    const lat = parseDmsPart(dmsMatch[1], dmsMatch[2], dmsMatch[3], dmsMatch[4]);
+    const lng = parseDmsPart(dmsMatch[5], dmsMatch[6], dmsMatch[7], dmsMatch[8]);
+    if (lat !== null && lng !== null && isValidLatLng(lat, lng)) {
+      return { lat, lng };
+    }
+  }
+
+  // 9. Plain decimal pair: "33.5731, -7.5898", "(33.5731 -7.5898)", "lat: 33.5731 lng: -7.5898"
+  const plainMatch = raw.match(
+    /^\s*(?:lat(?:itude)?\s*[:=]\s*)?\(?(-?\d{1,2}\.\d+)\s*(?:[,;\s]+|(?:lon|lng|longitude)\s*[:=]\s*)(-?\d{1,3}\.\d+)\)?\s*$/i
+  );
+  if (plainMatch) {
+    const lat = Number(plainMatch[1]);
+    const lng = Number(plainMatch[2]);
+    if (isValidLatLng(lat, lng)) return { lat, lng };
+  }
+
+  // 10. Slightly looser pair when user copies extra Google Maps text containing decimal coords
+  const looseMatch = raw.match(
+    /(?:^|[^\d.-])(-?\d{1,2}\.\d{3,})\s*[,;]\s*(-?\d{1,3}\.\d{3,})(?:$|[^\d.])/
+  );
+  if (looseMatch) {
+    const lat = Number(looseMatch[1]);
+    const lng = Number(looseMatch[2]);
+    if (isValidLatLng(lat, lng)) return { lat, lng };
+  }
+
+  return null;
+}
+
+export function extractFirstHttpUrl(rawInput: string): string | null {
+  const match = rawInput.trim().match(/https?:\/\/[^\s<>"{}|\\^`[\]]+/i);
+  return match ? match[0] : null;
+}
+
+export function isShortOrExternalMapUrl(rawInput: string): boolean {
+  const urlStr = extractFirstHttpUrl(rawInput);
+  if (!urlStr) return false;
+  try {
+    const parsed = new URL(urlStr);
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === "maps.app.goo.gl" ||
+      host === "goo.gl" ||
+      host === "g.co" ||
+      host === "maps.google.com" ||
+      host === "www.google.com" ||
+      host === "google.com" ||
+      host === "waze.com" ||
+      host === "www.waze.com" ||
+      host === "ul.waze.com" ||
+      host === "maps.apple.com" ||
+      host === "www.openstreetmap.org" ||
+      host === "osm.org"
+    );
+  } catch {
+    return false;
+  }
+}
+
+export async function resolveMapInputToPlace(
+  rawInput: string,
+  lang: AppLang
+): Promise<{ place: GeoPlace | null; error?: string; matchedCoords: boolean }> {
+  const direct = extractCoordsFromTextOrUrl(rawInput);
+  if (direct) {
+    const rev = await reverseGeocodeGps(direct.lat, direct.lng, lang);
+    const coordLabel = `${direct.lat.toFixed(5)}, ${direct.lng.toFixed(5)}`;
+    return {
+      matchedCoords: true,
+      place: {
+        id: `coords:${direct.lat.toFixed(6)},${direct.lng.toFixed(6)}`,
+        name: rev?.shortLabel || coordLabel,
+        displayName: rev?.displayName || coordLabel,
+        lat: direct.lat,
+        lng: direct.lng,
+      },
+    };
+  }
+
+  const url = extractFirstHttpUrl(rawInput);
+  if (url && isShortOrExternalMapUrl(url)) {
+    try {
+      const res = await fetch("/api/geo/resolve-link", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url, lang }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        lat?: number;
+        lng?: number;
+        name?: string;
+        displayName?: string;
+        error?: string;
+      };
+      if (
+        res.ok &&
+        typeof data.lat === "number" &&
+        typeof data.lng === "number" &&
+        isValidLatLng(data.lat, data.lng)
+      ) {
+        const coordLabel = `${data.lat.toFixed(5)}, ${data.lng.toFixed(5)}`;
+        return {
+          matchedCoords: true,
+          place: {
+            id: `coords:${data.lat.toFixed(6)},${data.lng.toFixed(6)}`,
+            name: data.name || coordLabel,
+            displayName: data.displayName || coordLabel,
+            lat: data.lat,
+            lng: data.lng,
+          },
+        };
+      }
+      return {
+        matchedCoords: true,
+        place: null,
+        error:
+          data.error ||
+          (lang === "fr"
+            ? "Impossible d'extraire les coordonnées de ce lien."
+            : "تعذّر استخراج الإحداثيات من هذا الرابط. انسخ الإحداثيات الرقمية مباشرة."),
+      };
+    } catch {
+      return {
+        matchedCoords: true,
+        place: null,
+        error:
+          lang === "fr"
+            ? "Erreur réseau lors de la lecture du lien."
+            : "تعذّر فتح الرابط حالياً.",
+      };
+    }
+  }
+
+  return { matchedCoords: false, place: null };
+}
+
