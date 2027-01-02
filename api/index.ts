@@ -24,6 +24,20 @@ type RouterCandidate = {
 
 const GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions";
 
+function getCleanGroqKey(): string {
+  let raw = (process.env.GROQ_API_KEY || "").trim();
+  if (
+    (raw.startsWith('"') && raw.endsWith('"')) ||
+    (raw.startsWith("'") && raw.endsWith("'"))
+  ) {
+    raw = raw.slice(1, -1).trim();
+  }
+  if (/^bearer\s+/i.test(raw)) {
+    raw = raw.replace(/^bearer\s+/i, "").trim();
+  }
+  return raw;
+}
+
 function needsWebSearch(text: string): boolean {
   return /(https?:\/\/|ابحث|بحث|دور|تصفح|رابط|موقع|أخبار|اخبار|اليوم|الطقس|سعر|أسعار|اسعار|حاليا|حالياً|جديد|نتيجة|مباراة|ترند|من هو|متى|أين|اين|cherche|recherche|actualit|météo|meteo|prix|aujourd'hui|news|weather|latest|current|price|2026)/i.test(
     text
@@ -3393,7 +3407,7 @@ app.get("/api/system/status", async (req, res) => {
         probes.github = { ok: false, error: e instanceof Error ? e.message : "probe failed" };
       }
     }
-    const groqKey = process.env.GROQ_API_KEY?.trim() || "";
+    const groqKey = getCleanGroqKey();
     if (groqKey) {
       try {
         const gr = await withTimeout(
@@ -3814,7 +3828,7 @@ app.post("/api/amigo/chat", async (req, res) => {
       }
 
       if (candidate.provider === "Groq") {
-        const apiKey = process.env.GROQ_API_KEY?.trim() || "";
+        const apiKey = getCleanGroqKey();
         const executedActions: ExecutedAction[] = [];
         const oaiMessages: Array<Record<string, unknown>> = [
           { role: "system", content: systemInstruction },
@@ -3854,20 +3868,29 @@ app.post("/api/amigo/chat", async (req, res) => {
               signal: controller.signal,
             });
 
-            if (!response.ok && response.status === 400 && round === 0 && !isRepoTask) {
-              bodyPayload = {
-                model: candidate.model,
-                messages: oaiMessages,
-              };
-              response = await fetch(GROQ_ENDPOINT, {
-                method: "POST",
-                headers: {
-                  Authorization: `Bearer ${apiKey}`,
-                  "Content-Type": "application/json",
-                },
-                body: JSON.stringify(bodyPayload),
-                signal: controller.signal,
-              });
+            if (!response.ok && response.status === 400) {
+              const firstErrBody = await response.text().catch(() => "");
+              if (
+                round === 0 ||
+                firstErrBody.includes("tool_use_failed") ||
+                firstErrBody.includes("json_validate_failed")
+              ) {
+                bodyPayload = {
+                  model: candidate.model,
+                  messages: oaiMessages,
+                };
+                response = await fetch(GROQ_ENDPOINT, {
+                  method: "POST",
+                  headers: {
+                    Authorization: `Bearer ${apiKey}`,
+                    "Content-Type": "application/json",
+                  },
+                  body: JSON.stringify(bodyPayload),
+                  signal: controller.signal,
+                });
+              } else {
+                throw new Error(`HTTP 400: ${firstErrBody.slice(0, 240)}`);
+              }
             }
 
             if (!response.ok) {
@@ -4289,7 +4312,7 @@ app.post("/api/amigo/supervisor", async (req, res) => {
     }
 
     if (hasGroq) {
-      const apiKey = process.env.GROQ_API_KEY?.trim() || "";
+      const apiKey = getCleanGroqKey();
       const oaiMessages: Array<Record<string, unknown>> = [
         { role: "system", content: supervisorInstruction },
         { role: "user", content: userInputText },
@@ -4480,7 +4503,7 @@ app.post("/api/amigo/close-session", async (req, res) => {
     }
 
     if (!rawJsonText && hasGroq) {
-      const apiKey = process.env.GROQ_API_KEY?.trim() || "";
+      const apiKey = getCleanGroqKey();
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 20000);
       try {

@@ -334,46 +334,49 @@ export default function App() {
     [keysStatus]
   );
 
-  const refreshKeysStatus = useCallback(async () => {
-    setKeysStatusLoading(true);
-    try {
-      const next = await fetchSystemKeysStatus();
-      if (next) {
-        setKeysStatus(next);
-        setActiveBrain((curr) => {
-          if (curr) return { ...curr, routingMode: "manual" };
-          if (brainPreference.model) {
-            const matched = next.availableBrains?.find(
-              (b) => b.available && b.model === brainPreference.model
-            );
-            if (matched) {
-              return {
-                provider: matched.provider,
-                model: matched.model,
-                modelLabel: matched.modelLabel,
-                accountLabel: matched.accountLabel,
-                maskedKey: null,
-                routingMode: "manual",
-              };
+  const refreshKeysStatus = useCallback(
+    async (withProbe = false) => {
+      setKeysStatusLoading(true);
+      try {
+        const next = await fetchSystemKeysStatus(withProbe);
+        if (next) {
+          setKeysStatus(next);
+          setActiveBrain((curr) => {
+            if (curr) return { ...curr, routingMode: "manual" };
+            if (brainPreference.model) {
+              const matched = next.availableBrains?.find(
+                (b) => b.available && b.model === brainPreference.model
+              );
+              if (matched) {
+                return {
+                  provider: matched.provider,
+                  model: matched.model,
+                  modelLabel: matched.modelLabel,
+                  accountLabel: matched.accountLabel,
+                  maskedKey: null,
+                  routingMode: "manual",
+                };
+              }
             }
-          }
-          return next.activeDefault
-            ? { ...next.activeDefault, routingMode: "manual" }
-            : null;
-        });
+            return next.activeDefault
+              ? { ...next.activeDefault, routingMode: "manual" }
+              : null;
+          });
+        }
+      } finally {
+        setKeysStatusLoading(false);
       }
-    } finally {
-      setKeysStatusLoading(false);
-    }
-  }, [brainPreference]);
+    },
+    [brainPreference]
+  );
 
   useEffect(() => {
-    void refreshKeysStatus();
+    void refreshKeysStatus(false);
   }, [refreshKeysStatus]);
 
   useEffect(() => {
     if (settingsOpen || brainPickerOpen) {
-      void refreshKeysStatus();
+      void refreshKeysStatus(true);
     }
   }, [settingsOpen, brainPickerOpen, refreshKeysStatus]);
 
@@ -1898,7 +1901,7 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
           loading={keysStatusLoading}
           preference={brainPreference}
           onChangePreference={handleChangeBrainPreference}
-          onRefresh={() => void refreshKeysStatus()}
+          onRefresh={() => void refreshKeysStatus(true)}
           onOpenSettings={() => setSettingsOpen(true)}
           onClose={() => setBrainPickerOpen(false)}
         />
@@ -1915,7 +1918,7 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
           keysStatusLoading={keysStatusLoading}
           brainPreference={brainPreference}
           onChangeBrainPreference={handleChangeBrainPreference}
-          onRefreshKeysStatus={() => void refreshKeysStatus()}
+          onRefreshKeysStatus={() => void refreshKeysStatus(true)}
           onSignOut={handleSignOut}
           onClose={() => setSettingsOpen(false)}
           onToggleLang={handleToggleLang}

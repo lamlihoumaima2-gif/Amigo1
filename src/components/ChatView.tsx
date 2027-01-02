@@ -665,14 +665,14 @@ export function ChatView({
   return (
     <div className="h-full flex flex-col bg-slate-100">
       {/* Header */}
-      <div className="px-4 sm:px-6 py-3.5 bg-white border-b border-slate-200 flex items-center justify-between gap-2 sm:gap-3 shrink-0">
-        <div className="min-w-0">
-          <h1 className="text-base sm:text-lg font-bold text-slate-900 truncate">
+      <div className="px-3 sm:px-6 py-2.5 sm:py-3.5 bg-white border-b border-slate-200 flex items-center justify-between gap-2 sm:gap-3 shrink-0">
+        <div className="min-w-0 shrink-0 sm:shrink">
+          <h1 className="text-sm sm:text-lg font-bold text-slate-900 whitespace-nowrap">
             {copy.chatTitle}
           </h1>
-          <p className="text-xs text-slate-500 truncate">{copy.chatSubtitle}</p>
+          <p className="hidden sm:block text-xs text-slate-500 truncate">{copy.chatSubtitle}</p>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
           {(activeBrain || typeof totalKeysCount === "number") && (
             <button
               type="button"
@@ -682,7 +682,7 @@ export function ChatView({
                   ? `${activeBrain.modelLabel} · ${activeBrain.accountLabel}`
                   : copy.settingsTitle
               }
-              className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors min-h-[40px] max-w-[215px] sm:max-w-[260px]"
+              className="inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-2 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors min-h-[38px] sm:min-h-[40px] max-w-[148px] sm:max-w-[260px] min-w-0"
             >
               <Cpu className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate text-[11px] sm:text-xs font-semibold">
@@ -1567,10 +1567,11 @@ export function ChatView({
               disabled={loading || isRecording}
               onClick={() => fileInputRef.current?.click()}
               title={copy.attachFileBtn}
-              className="inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 border border-slate-200 rounded-xl transition-colors min-h-[38px] min-w-0"
+              className="inline-flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 px-1 sm:px-3 py-1.5 text-[10px] sm:text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 border border-slate-200 rounded-xl transition-colors min-h-[44px] sm:min-h-[38px] min-w-0"
             >
               <Paperclip className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{copy.attachFileBtn}</span>
+              <span className="sm:hidden whitespace-nowrap">{lang === "fr" ? "Fichier" : "ملف"}</span>
+              <span className="hidden sm:inline truncate">{copy.attachFileBtn}</span>
             </button>
 
             <button
@@ -1578,10 +1579,11 @@ export function ChatView({
               disabled={loading || isRecording}
               onClick={() => void startVoiceRecording()}
               title={copy.recordVoiceBtn}
-              className="inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 border border-slate-200 rounded-xl transition-colors min-h-[38px] min-w-0"
+              className="inline-flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 px-1 sm:px-3 py-1.5 text-[10px] sm:text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 border border-slate-200 rounded-xl transition-colors min-h-[44px] sm:min-h-[38px] min-w-0"
             >
               <Mic className="w-3.5 h-3.5 text-blue-700 shrink-0" />
-              <span className="truncate">{copy.recordVoiceBtn}</span>
+              <span className="sm:hidden whitespace-nowrap">{lang === "fr" ? "Voix" : "صوت"}</span>
+              <span className="hidden sm:inline truncate">{copy.recordVoiceBtn}</span>
             </button>
 
             <button
@@ -1589,14 +1591,15 @@ export function ChatView({
               onClick={() => setSupervisorMode((prev) => !prev)}
               aria-pressed={supervisorMode}
               title={supervisorMode ? copy.supervisorModeActive : copy.supervisorModeBtn}
-              className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-xl border transition-colors min-h-[38px] min-w-0 ${
+              className={`inline-flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 px-1 sm:px-3 py-1.5 text-[10px] sm:text-xs font-semibold rounded-xl border transition-colors min-h-[44px] sm:min-h-[38px] min-w-0 ${
                 supervisorMode
                   ? "bg-amber-600 border-amber-600 text-white shadow-sm"
                   : "bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100"
               }`}
             >
               <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">
+              <span className="sm:hidden whitespace-nowrap">AMIGO1</span>
+              <span className="hidden sm:inline truncate">
                 {supervisorMode ? copy.supervisorModeActive : copy.supervisorModeBtn}
               </span>
             </button>
@@ -1605,10 +1608,11 @@ export function ChatView({
               type="button"
               onClick={onOpenChatParams}
               title={copy.chatParamsBtn}
-              className="inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl transition-colors min-h-[38px] min-w-0"
+              className="inline-flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 px-1 sm:px-3 py-1.5 text-[10px] sm:text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl transition-colors min-h-[44px] sm:min-h-[38px] min-w-0"
             >
               <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{copy.chatParamsBtn}</span>
+              <span className="sm:hidden whitespace-nowrap">{lang === "fr" ? "Options" : "براميتر"}</span>
+              <span className="hidden sm:inline truncate">{copy.chatParamsBtn}</span>
             </button>
 
             <button
@@ -1616,14 +1620,15 @@ export function ChatView({
               onClick={onToggleWebSearch}
               aria-pressed={useWebSearch}
               title={copy.webSearchBtn}
-              className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-medium rounded-xl border transition-colors min-h-[38px] min-w-0 ${
+              className={`inline-flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 px-1 sm:px-3 py-1.5 text-[10px] sm:text-xs font-medium rounded-xl border transition-colors min-h-[44px] sm:min-h-[38px] min-w-0 ${
                 useWebSearch
                   ? "bg-blue-50 border-blue-500 text-blue-800 shadow-sm"
                   : "bg-slate-100 border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-200"
               }`}
             >
               <Globe className={`w-3.5 h-3.5 shrink-0 ${useWebSearch ? "text-blue-700" : ""}`} />
-              <span className="truncate">{copy.webSearchBtn}</span>
+              <span className="sm:hidden whitespace-nowrap">{lang === "fr" ? "Web" : "ويب"}</span>
+              <span className="hidden sm:inline truncate">{copy.webSearchBtn}</span>
             </button>
 
             <button
@@ -1631,14 +1636,15 @@ export function ChatView({
               onClick={toggleInlineCamera}
               aria-pressed={inlineCameraOpen}
               title={inlineCameraOpen ? copy.cameraInChatActive : copy.cameraInChatBtn}
-              className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-xl border transition-colors min-h-[38px] min-w-0 ${
+              className={`inline-flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 px-1 sm:px-3 py-1.5 text-[10px] sm:text-xs font-semibold rounded-xl border transition-colors min-h-[44px] sm:min-h-[38px] min-w-0 ${
                 inlineCameraOpen
                   ? "bg-emerald-700 border-emerald-700 text-white shadow-sm"
                   : "bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100"
               }`}
             >
               <Video className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">
+              <span className="sm:hidden whitespace-nowrap">{lang === "fr" ? "Caméra" : "كاميرا"}</span>
+              <span className="hidden sm:inline truncate">
                 {inlineCameraOpen ? copy.cameraInChatActive : copy.cameraInChatBtn}
               </span>
             </button>
@@ -1647,10 +1653,11 @@ export function ChatView({
               type="button"
               onClick={handleOpenFullVideoCall}
               title={copy.videoCallDesc}
-              className="inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-xl border border-emerald-600 bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition-colors min-h-[38px] min-w-0"
+              className="inline-flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 px-1 sm:px-3 py-1.5 text-[10px] sm:text-xs font-semibold rounded-xl border border-emerald-600 bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition-colors min-h-[44px] sm:min-h-[38px] min-w-0"
             >
               <Video className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{copy.videoCallBtn}</span>
+              <span className="sm:hidden whitespace-nowrap">{lang === "fr" ? "Appel" : "فيديو"}</span>
+              <span className="hidden sm:inline truncate">{copy.videoCallBtn}</span>
             </button>
 
             <button
@@ -1658,14 +1665,15 @@ export function ChatView({
               onClick={toggleScreenVision}
               aria-pressed={screenVisionActive}
               title={screenVisionActive ? copy.screenConnectionActive : copy.screenConnectionBtn}
-              className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-medium rounded-xl border transition-colors min-h-[38px] min-w-0 ${
+              className={`inline-flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 px-1 sm:px-3 py-1.5 text-[10px] sm:text-xs font-medium rounded-xl border transition-colors min-h-[44px] sm:min-h-[38px] min-w-0 ${
                 screenVisionActive
                   ? "bg-teal-50 border-teal-500 text-teal-800 shadow-sm"
                   : "bg-slate-100 border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-200"
               }`}
             >
               <Eye className={`w-3.5 h-3.5 shrink-0 ${screenVisionActive ? "text-teal-700" : ""}`} />
-              <span className="truncate">
+              <span className="sm:hidden whitespace-nowrap">{lang === "fr" ? "Écran" : "الشاشة"}</span>
+              <span className="hidden sm:inline truncate">
                 {screenVisionActive ? copy.screenConnectionActive : copy.screenConnectionBtn}
               </span>
             </button>

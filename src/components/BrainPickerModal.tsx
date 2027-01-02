@@ -139,6 +139,7 @@ export function BrainPickerModal({
       ? status.availableBrains
       : FALLBACK_BRAINS;
   const displayedBrain = activeBrain ?? status?.activeDefault ?? null;
+  const groqKeyInvalid = Boolean(status?.probes?.groq && !status.probes.groq.ok);
 
   return (
     <div
@@ -210,6 +211,21 @@ export function BrainPickerModal({
           </div>
         </div>
 
+        {groqKeyInvalid && (
+          <div className="rounded-xl bg-amber-50 border border-amber-300 px-3.5 py-2.5 text-xs text-amber-950 leading-relaxed space-y-1">
+            <p className="font-bold">
+              {isFr
+                ? "Clé Groq invalide ou expirée (401)"
+                : "مفتاح Groq الحالي مرفوض أو منتهي الصلاحية (401)"}
+            </p>
+            <p className="text-[11px] text-amber-900">
+              {isFr
+                ? "Créez une nouvelle clé sur console.groq.com/keys, mettez à jour GROQ_API_KEY dans les secrets/Vercel puis redéployez. En attendant, tous les cerveaux Gemini fonctionnent."
+                : "يرجى إنشاء مفتاح جديد من console.groq.com/keys وتحديث GROQ_API_KEY في الأسرار وإعدادات Vercel ثم إعادة النشر. حالياً جميع عقول Gemini تعمل بشكل طبيعي."}
+            </p>
+          </div>
+        )}
+
         {/* Available Fast Brains List (Manual Only) */}
         <div className="divide-y divide-slate-100 border-t border-slate-100 pt-1">
           {brains.map((brain) => {
@@ -221,6 +237,7 @@ export function BrainPickerModal({
             const isCurrentlyRunning =
               displayedBrain?.model === brain.model &&
               displayedBrain?.provider === brain.provider;
+            const isGroqInvalidRow = brain.provider === "Groq" && groqKeyInvalid;
 
             return (
               <button
@@ -237,9 +254,11 @@ export function BrainPickerModal({
                 className={`w-full py-3 px-2.5 flex items-center justify-between gap-3 text-start transition-colors rounded-lg my-0.5 min-h-[54px] ${
                   !brain.available
                     ? "opacity-45 cursor-not-allowed"
-                    : isManualSelected
-                      ? "bg-blue-50 text-blue-900"
-                      : "hover:bg-slate-50 text-slate-900"
+                    : isGroqInvalidRow
+                      ? "bg-amber-50/60 hover:bg-amber-50 text-slate-800"
+                      : isManualSelected
+                        ? "bg-blue-50 text-blue-900"
+                        : "hover:bg-slate-50 text-slate-900"
                 }`}
               >
                 <div className="min-w-0 flex-1 space-y-0.5">
@@ -247,9 +266,14 @@ export function BrainPickerModal({
                     <span className="text-sm font-bold truncate">
                       {brain.modelLabel}
                     </span>
-                    {isCurrentlyRunning && (
+                    {isCurrentlyRunning && !isGroqInvalidRow && (
                       <span className="text-[11px] font-semibold text-emerald-700 shrink-0">
                         · {isFr ? "En cours" : "مستخدم الآن"}
+                      </span>
+                    )}
+                    {isGroqInvalidRow && (
+                      <span className="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded shrink-0">
+                        {isFr ? "Clé 401" : "مفتاح غير صالح"}
                       </span>
                     )}
                   </div>

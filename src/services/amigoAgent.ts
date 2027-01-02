@@ -134,15 +134,20 @@ export function applyAgentActions(
   }
 }
 
-export async function fetchSystemKeysStatus(): Promise<SystemKeysStatus | null> {
+export async function fetchSystemKeysStatus(
+  withProbe = false
+): Promise<SystemKeysStatus | null> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8000);
+  const timeout = setTimeout(() => controller.abort(), withProbe ? 12000 : 8000);
   try {
-    const response = await fetch("/api/system/status", {
-      method: "GET",
-      cache: "no-store",
-      signal: controller.signal,
-    });
+    const response = await fetch(
+      withProbe ? "/api/system/status?probe=1" : "/api/system/status",
+      {
+        method: "GET",
+        cache: "no-store",
+        signal: controller.signal,
+      }
+    );
     if (!response.ok) return null;
     const data = (await response.json()) as SystemKeysStatus;
     if (!data || !Array.isArray(data.items) || !Array.isArray(data.missingKeys)) {

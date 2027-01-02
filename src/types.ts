@@ -361,6 +361,21 @@ export interface ActiveBrainState {
   routingMode?: BrainSelectionMode;
 }
 
+export interface SystemProbeStatus {
+  groq?: {
+    httpStatus?: number;
+    ok: boolean;
+    code?: string | null;
+    message?: string;
+  };
+  github?: {
+    httpStatus?: number;
+    ok: boolean;
+    canPush?: boolean | null;
+    message?: string;
+  };
+}
+
 export interface SystemKeysStatus {
   items: EnvVarStatusItem[];
   missingKeys: string[];
@@ -370,6 +385,7 @@ export interface SystemKeysStatus {
   githubReady: boolean;
   vercelReady: boolean;
   activeDefault: ActiveBrainState | null;
+  probes?: SystemProbeStatus;
 }
 
 export interface AppCopy {
