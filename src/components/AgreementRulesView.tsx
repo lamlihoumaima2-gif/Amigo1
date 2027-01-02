@@ -1,19 +1,22 @@
 import { useState, type FormEvent } from "react";
 import {
   Check,
+  Lock,
   MessageSquare,
   Pencil,
   Plus,
   Search,
+  ShieldCheck,
   ToggleLeft,
   ToggleRight,
   Trash2,
   X,
 } from "lucide-react";
-import type { AgreementRule, AppCopy } from "../types";
+import type { AgreementRule, AppCopy, AppLang } from "../types";
 
 interface AgreementRulesViewProps {
   rules: AgreementRule[];
+  lang: AppLang;
   copy: AppCopy;
   onAddRule: (title: string, rule: string) => void;
   onUpdateRule: (id: string, title: string, rule: string) => void;
@@ -24,6 +27,7 @@ interface AgreementRulesViewProps {
 
 export function AgreementRulesView({
   rules,
+  lang,
   copy,
   onAddRule,
   onUpdateRule,
@@ -86,6 +90,46 @@ export function AgreementRulesView({
             <MessageSquare className="w-3.5 h-3.5" />
             <span>{copy.rulesAskChat}</span>
           </button>
+        </div>
+
+        {/* Permanent Non-Negotiable Core Charter */}
+        <div className="bg-emerald-50/80 border border-emerald-200 rounded-2xl p-4 sm:p-5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <ShieldCheck className="w-5 h-5 text-emerald-700 shrink-0" />
+              <h2 className="text-sm font-bold text-emerald-950 truncate">
+                {lang === "fr"
+                  ? "Charte permanente d'AMIGO1 (non modifiable)"
+                  : "الميثاق الثابت لـ AMIGO1 (دائم وغير قابل للتعديل)"}
+              </h2>
+            </div>
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full shrink-0">
+              <Lock className="w-3 h-3" />
+              <span>{lang === "fr" ? "Verrouillé" : "مثبّت"}</span>
+            </span>
+          </div>
+          <ul className="grid sm:grid-cols-2 gap-x-6 gap-y-1.5 text-xs text-emerald-950/90 leading-relaxed list-disc list-inside">
+            <li>
+              {lang === "fr"
+                ? "Dire toujours la vérité, sans mentir ni flatter faussement."
+                : "الصدق التام وعدم الكذب أو المجاملة إرضاءً للمستخدم."}
+            </li>
+            <li>
+              {lang === "fr"
+                ? "Respecter la justice, le droit, le bien et l'éthique."
+                : "الالتزام بالعدل والحق والصلاح والأخلاق الكريمة."}
+            </li>
+            <li>
+              {lang === "fr"
+                ? "Refuser fermement d'aider à tout mal, fraude ou injustice."
+                : "رفض مساعدة الأشرار أو أي عمل فيه أذى أو غش أو ظلم."}
+            </li>
+            <li>
+              {lang === "fr"
+                ? "Répondre avec utilité, concision et rapidité."
+                : "تقديم إجابات نافعة ومختصرة وسريعة دون إطالة."}
+            </li>
+          </ul>
         </div>
 
         {/* Add Form */}

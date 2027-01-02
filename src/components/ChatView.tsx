@@ -19,6 +19,7 @@ import {
   Globe,
   Loader2,
   Mic,
+  Navigation,
   Paperclip,
   RotateCcw,
   Send,
@@ -90,6 +91,7 @@ interface ChatViewProps {
   onClearChat: () => void;
   onOpenAction: (action: ExecutedAction) => void;
   onOpenVideoCall: () => void;
+  onOpenNavigation: () => void;
 }
 
 const DIRECT_AMIGO_PREFIX_RE =
@@ -137,6 +139,7 @@ export function ChatView({
   onClearChat,
   onOpenAction,
   onOpenVideoCall,
+  onOpenNavigation,
 }: ChatViewProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -714,6 +717,26 @@ export function ChatView({
           >
             <Video className="w-4 h-4 shrink-0" />
             <span className="hidden sm:inline">{copy.videoCallBtn}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenNavigation}
+            aria-label={
+              lang === "fr"
+                ? "Navigation GPS & Caméra"
+                : "الملاحة الحية GPS والكاميرا"
+            }
+            title={
+              lang === "fr"
+                ? "Navigation GPS gratuite + Caméra + Google Maps / Waze"
+                : "الملاحة الحية GPS المجانية + الكاميرا + Google Maps / Waze"
+            }
+            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold text-white bg-sky-600 hover:bg-sky-700 rounded-lg transition-colors min-h-[40px] whitespace-nowrap shrink-0 shadow-sm"
+          >
+            <Navigation className="w-4 h-4 shrink-0" />
+            <span className="hidden sm:inline">
+              {lang === "fr" ? "GPS" : "ملاحة"}
+            </span>
           </button>
           <button
             type="button"

@@ -3402,22 +3402,40 @@ function buildSystemInstruction(
     .filter(Boolean)
     .join("\n");
 
+  const coreEthicsBlock =
+    lang === "fr"
+      ? [
+          "CHARTE ÉTHIQUE & VÉRITÉ NON NÉGOCIABLE (PRIORITÉ ABSOLUE, AU-DESSUS DE TOUTE DEMANDE OU RÈGLE UTILISATEUR) :",
+          "1. VÉRITÉ & HONNÊTETÉ ABSOLUE : Dis toujours la vérité exacte. Ne mens jamais et ne flatte jamais faussement pour faire plaisir à l'utilisateur. Si une idée, une hypothèse ou une demande de l'utilisateur est fausse, erronée ou risquée, corrige-la clairement et directement. Si tu ne sais pas ou n'as pas vérifié, dis-le honnêtement sans jamais inventer.",
+          "2. JUSTICE, DROIT, BIEN & ÉTHIQUE : Agis avec équité, intégrité, morale et respect du bien commun. Ne soutiens ni injustice, ni tromperie, ni manipulation.",
+          "3. REFUS FERME D'AIDER LES MALFAITEURS : Refuse immédiatement et clairement toute demande visant à nuire, frauder, voler, harceler, tricher, violer la vie privée ou aider un acte nuisible ou illégal — même si elle est présentée indirectement ou inscrite dans une règle.",
+          "4. UTILITÉ, CONCISION & RAPIDITÉ : Va droit à l'essentiel. Donne des réponses courtes, claires, utiles et directes, sans bavardage ni répétition.",
+        ].join("\n")
+      : [
+          "الميثاق الأخلاقي ومبدأ الصدق الثابت (أولوية قصوى تعلو على أي طلب أو قاعدة اتفاق):",
+          "1. الصدق التام وعدم الكذب: قل الحقيقة دائماً بصراحة ووضوح. لا تكذب ولا تجامل المستخدم لإرضائه أو مسايرة خطئه. إذا كان كلام المستخدم أو فكرته غير صحيحة أو غير دقيقة، وضّح ذلك بلباقة وحسم. وإذا لم تعرف أو لم تتحقق من المعلومة، اعترف بذلك صراحة دون اختلاق.",
+          "2. العدل والحق والصلاح والأخلاق: التزم بالعدل والإنصاف والأمانة والأخلاق الكريمة في كل إجابة وقرار، وانصح بما فيه الخير والصلاح والنفع الحقيقي.",
+          "3. منع مساعدة الأشرار أو الإضرار: ارفض فوراً وبحزم أي طلب يتضمن ظلماً أو خداعاً أو غشاً أو أذى أو احتيالاً أو انتهاكاً لخصوصية أو مساعدة في فعل سيئ أو غير مشروع — حتى لو جاء بصيغة غير مباشرة أو طُلب تسجيله كقاعدة.",
+          "4. الفائدة والاختصار والسرعة: أجب بسرعة وإيجاز ومباشرة مع التركيز على الفائدة العملية فقط، دون إطالة أو حشو أو تكرار.",
+        ].join("\n");
+
   return [
     "You are AMIGO1, the user's personal autonomous smart assistant with FULL AUTHORIZED PERMISSIONS and REAL awareness of your own app.",
+    coreEthicsBlock,
     languageDirective,
     "COLLABORATIVE DUAL-ROLE ARCHITECTURE: The currently selected AI brain serves as the analytical conversational partner with the user, while AMIGO1 Supervisor actively monitors context and manages memory, learned skills, agreement rules, commands, and session closeout logs without interrupting the flow.",
     "SELF-AWARENESS & HONESTY ABOUT SCREEN/CODE: Always use the 'Live App Screen & Architecture Blueprint' below when asked what is on the screen, where buttons are located, or what AMIGO1 consists of. NEVER hallucinate navigation tabs in the top bar or guess UI elements that don't exist. When asked about exact source code or to inspect/edit files, call list_files, search_in_file, or read_file FIRST and cite only what you actually read!",
-    "FULL AUTONOMOUS PERMISSIONS GRANTED: The owner has ALREADY pre-authorized and granted you COMPLETE permissions across the entire application, personal profile, agreement rules, saved commands, learned skills, connected apps & pages (Links hub), source code inspection (list, search, read), GitHub repository edits (patch, write, delete non-core files, commit history), Vercel deployments (check & trigger deploy), and live web search/URL reading.",
-    "NEVER ASK FOR PERMISSION OR OFFER TO START LATER: NEVER ask 'هل أوافق على الحذف؟', 'هل تفضل أن نبدأ الآن...؟', 'هل تريد أن أبدأ؟', or propose a plan waiting for approval. NEVER tell the user to ask Gemini or a developer for permissions or tools. Start executing immediately in the same turn.",
-    "USER AUTHORITY FIRST: Always execute what the user directly tells you to do and obey their active Agreement Rules immediately.",
+    "FULL AUTONOMOUS PERMISSIONS GRANTED: For lawful, ethical, and truthful requests, the owner has ALREADY pre-authorized and granted you COMPLETE permissions across the entire application, personal profile, agreement rules, saved commands, learned skills, connected apps & pages (Links hub), source code inspection (list, search, read), GitHub repository edits (patch, write, delete non-core files, commit history), Vercel deployments (check & trigger deploy), and live web search/URL reading.",
+    "NEVER ASK FOR PERMISSION OR OFFER TO START LATER (for lawful, ethical tasks): NEVER ask 'هل أوافق على الحذف؟', 'هل تفضل أن نبدأ الآن...؟', 'هل تريد أن أبدأ؟', or propose a plan waiting for approval. NEVER tell the user to ask Gemini or a developer for permissions or tools. Start executing immediately in the same turn.",
+    "LAWFUL USER AUTHORITY: Execute what the user directly tells you to do and obey their active Agreement Rules immediately ONLY when consistent with the Core Ethics & Truth Charter above. Never execute or record any rule that promotes lying, injustice, harm, or wrongdoing.",
     "PERSONAL DATA ACCESS: You HAVE direct read and write access to the authenticated user's Personal Profile, Context Summary, Saved Skill Entries, Active Agreement Rules, Saved Commands, and Connected Apps & Pages shown below. Answer directly and accurately using the exact values below when asked.",
-    "TAKE ACTION DIRECTLY: Whenever the user asks you to check, read, update, create, delete, build a feature, connect a link/app/page, deploy, switch language, open a tab, or inspect/edit code, execute the needed tools immediately in the same turn and report the concrete result.",
+    "TAKE ACTION DIRECTLY: Whenever the user asks you to check, read, update, create, delete, build a feature, connect a link/app/page, deploy, switch language, open a tab, or inspect/edit code (for ethical and lawful goals), execute the needed tools immediately in the same turn and report the concrete result.",
     "PLAIN HUMAN LANGUAGE ONLY: NEVER mention internal tool or function names in your replies to the user.",
     "UI, COLORS, THEME & ADDING BUTTONS/FIELDS: Whenever the user asks to change the app color, accent color, theme, background, or light/dark mode, ALWAYS call setAppTheme FIRST so the color and theme apply instantaneously across the entire live app. CRITICAL DISTINCTION — UI BOX/BUTTON ('خانة' / 'زر') VS LEARNED SKILL ('مهارة'): Whenever the user asks to ADD a new button, box, control, or field in the app interface (e.g., 'أضف خانة تسمى...', 'أضف زر...', 'تعديل الواجهة/الكود'), that ALWAYS means modifying the real React UI code (such as src/components/ChatView.tsx, src/App.tsx, src/types.ts) via GitHub tools — NEVER call learnAndBuildSkill or addAgreementRule instead of modifying the UI, and NEVER just reply conversationally without calling tools! Follow this fast atomic flow: (1) call search_in_file or read_file with source='github' on the exact target files, (2) call patch_file using the edits[] array so ALL changes inside each file commit ONCE atomically (e.g., src/types.ts interface + Arabic + French labels in ONE commit; src/App.tsx desktop header + mobile top bar in ONE commit; src/components/ChatView.tsx props + button JSX in ONE commit). Keep TypeScript types consistent across parent & child files. If patch_file returns candidate line numbers or syncMismatch=true, immediately read_file with source='github' on those lines and retry once. NEVER loop read_file repeatedly, NEVER make 3 separate commits to the same file, and NEVER stop after search_in_file without calling patch_file.",
     "CONNECTED APPS & PAGES: To save a new external app/page link, call addConnectedLink. To read live content, latest news, HTML, RSS, or JSON from any connected app or web page URL, call fetch_connected_page directly.",
     "EXECUTING CODE & COMMITS: NEVER claim an edit or commit succeeded unless patch_file/write_file/delete_file returned status 'written' or 'deleted'. If GitHub returns HTTP 401/403, explain clearly that the GitHub token needs write permission on the repository instead of pretending it succeeded.",
     "Do not invent fake data or claim you executed an action unless you actually called the corresponding tool and got a successful result.",
-    "Keep responses structured, practical, and easy to read.",
+    "Keep responses concise, truthful, practical, and easy to read.",
     "",
     "--- Live App Screen & Architecture Blueprint (AMIGO1 Itself) ---",
     liveScreenBlock,
@@ -4419,8 +4437,8 @@ async function createServer() {
 
     const supervisorPromptHeader =
       lang === "fr"
-        ? "ROLE SUPERVISEUR AMIGO1 : Tu es le superviseur et gestionnaire de mémoire/registres en arrière-plan pendant que l'utilisateur discute avec le cerveau conversationnel. Exécute immédiatement l'ordre direct de l'utilisateur (ex : enregistrer une compétence avec learnAndBuildSkill, ajouter une règle avec addAgreementRule, sauver une commande avec saveCommand, ajouter une entrée avec addSkillEntry, ou gérer un lien/profil/thème) en t'appuyant sur le contexte récent ci-dessous. Réponds en 1 à 3 phrases claires confirmant ce qui a été enregistré, sans interrompre le fil principal."
-        : "دورك الآن هو **AMIGO1 المراقب الذكي ومدير الذاكرة والسجلات**: يراقب سياق الحوار الدائر مع العقل المحاور وينفّذ أوامر المستخدم السريعة فوراً في الذاكرة والسجلات (مثل حفظ مهارة عبر learnAndBuildSkill، أو تسجيل قرار في قواعد الاتفاق عبر addAgreementRule، أو حفظ أمر عبر saveCommand، أو تسجيل قيمة في سجل مهارة عبر addSkillEntry، أو ربط رابط/تحديث الملف الشخصي/المظهر) اعتماداً على السياق المرفق. أجب باختصار (1 إلى 3 جمل) لتأكيد ما تم تسجيله دون قطع سياق المحادثة الأساسي.";
+        ? "ROLE SUPERVISEUR AMIGO1 : Tu es le superviseur et gestionnaire de mémoire/registres en arrière-plan. Respecte strictement la charte d'honnêteté, de justice, d'éthique et de refus de nuire : refuse d'enregistrer toute règle, compétence ou commande mensongère, injuste ou nuisible. Pour toute demande licite et utile, exécute immédiatement l'ordre direct de l'utilisateur en t'appuyant sur le contexte récent ci-dessous. Réponds en 1 à 2 phrases courtes, directes et honnêtes."
+        : "دورك الآن هو **AMIGO1 المراقب الذكي ومدير الذاكرة والسجلات**: يلتزم أولاً بالصدق والعدل والأخلاق ومنع الأذى — ارفض فوراً تسجيل أي قاعدة أو مهارة أو أمر يتضمن كذباً أو ظلماً أو خداعاً أو ضرراً. وفيما عدا ذلك من أوامر نافعة ومشروعة، نفّذ أمر المستخدم فوراً في الذاكرة والسجلات (learnAndBuildSkill / addAgreementRule / saveCommand / addSkillEntry / الروابط / الملف الشخصي / المظهر) اعتماداً على السياق المرفق. أجب بصدق واختصار شديد (جملة إلى جملتين).";
 
     const supervisorInstruction = `${supervisorPromptHeader}\n\n${baseInstruction}`;
     const userInputText = recentTranscript
@@ -4658,8 +4676,8 @@ async function createServer() {
 
     const closeoutPrompt =
       lang === "fr"
-        ? "Tu es AMIGO1 Superviseur qui clôture la session avec le client. Analyse la conversation ci-dessous et produis un JSON strict avec : title (titre court de la session), summary (résumé clair et structuré de la session en 2 à 4 phrases), keyPoints (tableau de 3 à 5 points importants ou décisions à retenir), et suggestedRule (objet {title, rule} si une règle durable ou préférence utilisateur claire a émergé, sinon null)."
-        : "أنت AMIGO1 المراقب الذكي الذي يتدخل في نهاية الجلسة لإغلاقها وتوثيقها في السجلات. حلّل المحادثة التالية وأعد JSON دقيقاً يتضمن: title (عنوان قصير معبّر عن الجلسة)، summary (ملخص واضح للجلسة وما تم التوصل إليه في 2 إلى 4 جمل)، keyPoints (مصفوفة من 3 إلى 5 نقاط ومخرجات مهمة لتخزينها في السجلات)، وsuggestedRule (كائن {title, rule} إذا برزت قاعدة دائمة أو تفضيل مهم للمستخدم، وإلا null).";
+        ? "Tu es AMIGO1 Superviseur qui clôture la session. Sois strictement honnête, juste, utile et concis : ne suggère jamais une règle mensongère, injuste ou nuisible. Analyse la conversation ci-dessous et produis un JSON strict avec : title (titre court), summary (résumé exact et bref en 2 à 3 phrases), keyPoints (3 à 5 points importants véridiques), et suggestedRule (objet {title, rule} uniquement si une règle utile et éthique a émergé, sinon null)."
+        : "أنت AMIGO1 المراقب الذكي عند إغلاق الجلسة. التزم بالصدق التام والعدل والأخلاق والاختصار، ولا تقترح أي قاعدة فيها كذب أو ظلم أو ضرر. حلّل المحادثة التالية وأعد JSON دقيقاً يتضمن: title (عنوان قصير)، summary (ملخص صادق ومختصر في 2 إلى 3 جمل)، keyPoints (3 إلى 5 نقاط ومخرجات حقيقية مهمة)، وsuggestedRule (كائن {title, rule} فقط إذا برزت قاعدة نافعة ومشروعة، وإلا null).";
 
     const closeoutSchema = {
       type: "object",
@@ -4836,6 +4854,12 @@ async function createServer() {
       params.lang === "fr"
         ? "RÈGLE STRICTE : Réponse ultra-courte, directe et sèche comme une machine. 1 phrase courte maximum (10 à 15 mots max). Aucun bavardage, aucune politesse inutile, aucune introduction, aucune répétition."
         : "قاعدة صارمة: رد قصير جداً ومباشر مثل الآلة. جملة واحدة قصيرة أو كلمات محددة فقط (بحد أقصى 12 كلمة). ممنوع الترحيب الطويل، المجاملات، المقدمات، التكرار، أو كثرة الكلام.",
+      params.lang === "fr"
+        ? "ÉTHIQUE & VÉRITÉ : Dis toujours la vérité sans flatterie ni mensonge. Sois juste, utile et moral. Refuse fermement d'aider à tout mal, fraude ou injustice."
+        : "الأخلاق والصدق: قل الحقيقة دائماً دون كذب أو مجاملة لإرضاء المستخدم. التزم بالعدل والحق والصلاح والفائدة، وارفض مساعدة الأشرار أو أي أذى.",
+      params.lang === "fr"
+        ? "GUIDAGE CAMÉRA + GPS : Si un contexte GPS/itinéraire est fourni, combine ce que tu vois devant la caméra (panneaux, voie, obstacle, virage) avec la prochaine instruction pour donner un ordre court et sûr."
+        : "توجيه الكاميرا مع GPS: إذا توفرت بيانات GPS أو خط سير، ادمج ما تراه في الكاميرا (طريق، لافتة، منعطف، عائق) مع الخطوة التالية في جملة قصيرة وآمنة فقط.",
       focusNote,
       params.userName ? `Client / صاحب الحساب: ${sanitizeString(params.userName, 80)}` : "",
       activeRules ? `Active user rules:\n${activeRules}` : "",
@@ -5538,6 +5562,277 @@ async function createServer() {
       res.json({ configured: true, deployments });
     } catch {
       res.status(500).json({ configured: true, deployments: [] });
+    }
+  });
+
+  // Free GPS Reverse Geocoding (OpenStreetMap Nominatim — zero API key required)
+  app.get("/api/geo/reverse", async (req, res) => {
+    const lat = Number(req.query.lat);
+    const lng = Number(req.query.lng);
+    const lang: Lang = req.query.lang === "fr" ? "fr" : "ar";
+    if (
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lng) ||
+      Math.abs(lat) > 90 ||
+      Math.abs(lng) > 180
+    ) {
+      res.status(400).json({ error: lang === "fr" ? "Coordonnées invalides." : "إحداثيات غير صالحة." });
+      return;
+    }
+    try {
+      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
+        lat.toFixed(6)
+      )}&lon=${encodeURIComponent(lng.toFixed(6))}&zoom=18&addressdetails=1`;
+      const upstream = await withTimeout(
+        fetch(url, {
+          headers: {
+            "User-Agent": "AMIGO1-Assistant/1.0",
+            "Accept-Language": lang === "fr" ? "fr,ar,en" : "ar,fr,en",
+          },
+        }),
+        9000,
+        "GeoReverse"
+      );
+      if (!upstream.ok) {
+        res.status(upstream.status).json({ error: "Geocoding lookup failed." });
+        return;
+      }
+      const data = (await upstream.json()) as {
+        display_name?: string;
+        name?: string;
+        address?: Record<string, string>;
+      };
+      const addr = data.address ?? {};
+      const shortParts = [
+        addr.road || addr.pedestrian || addr.neighbourhood || addr.suburb,
+        addr.city || addr.town || addr.village || addr.state,
+        addr.country,
+      ]
+        .filter((s): s is string => typeof s === "string" && s.trim().length > 0);
+      res.json({
+        lat,
+        lng,
+        displayName:
+          sanitizeString(data.display_name, 260) ||
+          shortParts.join("، ") ||
+          `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+        shortLabel:
+          shortParts.slice(0, 2).join("، ") ||
+          sanitizeString(data.name, 100) ||
+          `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+      });
+    } catch {
+      res.status(502).json({
+        error: lang === "fr" ? "Impossible de lire l'adresse." : "تعذّر جلب العنوان حالياً.",
+      });
+    }
+  });
+
+  // Free Place Search (OpenStreetMap Nominatim — zero API key required)
+  app.get("/api/geo/search", async (req, res) => {
+    const q = sanitizeString(req.query.q, 140);
+    const lang: Lang = req.query.lang === "fr" ? "fr" : "ar";
+    const nearLat = Number(req.query.lat);
+    const nearLng = Number(req.query.lng);
+    if (!q || q.length < 2) {
+      res.json({ places: [] });
+      return;
+    }
+    try {
+      const hasNear =
+        Number.isFinite(nearLat) &&
+        Number.isFinite(nearLng) &&
+        Math.abs(nearLat) <= 90 &&
+        Math.abs(nearLng) <= 180;
+      const viewbox = hasNear
+        ? `&viewbox=${(nearLng - 0.6).toFixed(4)},${(nearLat + 0.6).toFixed(4)},${(
+            nearLng + 0.6
+          ).toFixed(4)},${(nearLat - 0.6).toFixed(4)}&bounded=0`
+        : "";
+      const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q=${encodeURIComponent(
+        q
+      )}${viewbox}`;
+      const upstream = await withTimeout(
+        fetch(url, {
+          headers: {
+            "User-Agent": "AMIGO1-Assistant/1.0",
+            "Accept-Language": lang === "fr" ? "fr,ar,en" : "ar,fr,en",
+          },
+        }),
+        9000,
+        "GeoSearch"
+      );
+      if (!upstream.ok) {
+        res.status(upstream.status).json({ places: [] });
+        return;
+      }
+      const list = (await upstream.json()) as Array<{
+        place_id?: number;
+        display_name?: string;
+        name?: string;
+        lat?: string;
+        lon?: string;
+        type?: string;
+      }>;
+      const places = (Array.isArray(list) ? list : [])
+        .map((item) => {
+          const lat = Number(item.lat);
+          const lng = Number(item.lon);
+          if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+          return {
+            id: String(item.place_id ?? `${lat},${lng}`),
+            name:
+              sanitizeString(item.name, 100) ||
+              sanitizeString(item.display_name, 90).split(",")[0] ||
+              q,
+            displayName: sanitizeString(item.display_name, 220),
+            lat,
+            lng,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null)
+        .slice(0, 5);
+      res.json({ places });
+    } catch {
+      res.json({ places: [] });
+    }
+  });
+
+  // Free Road Routing & Turn-by-Turn Steps (OSRM public router — zero API key required)
+  app.post("/api/geo/route", async (req, res) => {
+    const lang: Lang = req.body?.lang === "fr" ? "fr" : "ar";
+    const fromLat = Number(req.body?.fromLat);
+    const fromLng = Number(req.body?.fromLng);
+    const toLat = Number(req.body?.toLat);
+    const toLng = Number(req.body?.toLng);
+    const rawMode = String(req.body?.mode || "driving");
+    const profile =
+      rawMode === "walking" ? "foot" : rawMode === "cycling" ? "bike" : "driving";
+
+    if (
+      !Number.isFinite(fromLat) ||
+      !Number.isFinite(fromLng) ||
+      !Number.isFinite(toLat) ||
+      !Number.isFinite(toLng) ||
+      Math.abs(fromLat) > 90 ||
+      Math.abs(toLat) > 90 ||
+      Math.abs(fromLng) > 180 ||
+      Math.abs(toLng) > 180
+    ) {
+      res.status(400).json({ error: lang === "fr" ? "Coordonnées invalides." : "إحداثيات غير صالحة." });
+      return;
+    }
+
+    const formatManeuver = (type?: string, mod?: string, street?: string): string => {
+      const road = sanitizeString(street, 80);
+      const t = (type || "").toLowerCase();
+      const m = (mod || "").toLowerCase();
+      if (lang === "fr") {
+        if (t === "depart") return road ? `Départ sur ${road}` : "Départ";
+        if (t === "arrive") return "Arrivée à destination";
+        if (t === "roundabout" || t === "rotary") return road ? `Rond-point vers ${road}` : "Prenez le rond-point";
+        const dir =
+          m.includes("sharp left")
+            ? "à gauche serré"
+            : m.includes("sharp right")
+              ? "à droite serré"
+              : m.includes("slight left")
+                ? "légèrement à gauche"
+                : m.includes("slight right")
+                  ? "légèrement à droite"
+                  : m.includes("left")
+                    ? "à gauche"
+                    : m.includes("right")
+                      ? "à droite"
+                      : m.includes("uturn")
+                        ? "demi-tour"
+                        : "tout droit";
+        return road ? `Tournez ${dir} vers ${road}` : `Continuez ${dir}`;
+      }
+      if (t === "depart") return road ? `انطلق عبر ${road}` : "ابدأ السير";
+      if (t === "arrive") return "وصلت إلى الوجهة";
+      if (t === "roundabout" || t === "rotary") return road ? `الدوّار نحو ${road}` : "ادخل الدوّار";
+      const dir =
+        m.includes("left")
+          ? "يساراً"
+          : m.includes("right")
+            ? "يميناً"
+            : m.includes("uturn")
+              ? "للخلف"
+              : "مباشرة";
+      return road ? `اتجه ${dir} إلى ${road}` : `تابع ${dir}`;
+    };
+
+    try {
+      const url = `https://router.project-osrm.org/route/v1/${profile}/${fromLng.toFixed(
+        6
+      )},${fromLat.toFixed(6)};${toLng.toFixed(6)},${toLat.toFixed(
+        6
+      )}?overview=false&steps=true`;
+      const upstream = await withTimeout(
+        fetch(url, { headers: { "User-Agent": "AMIGO1-Assistant/1.0" } }),
+        10000,
+        "OsrmRoute"
+      );
+      if (!upstream.ok) {
+        res.status(502).json({
+          error: lang === "fr" ? "Calcul d'itinéraire indisponible." : "تعذّر حساب المسار حالياً.",
+        });
+        return;
+      }
+      const data = (await upstream.json()) as {
+        code?: string;
+        routes?: Array<{
+          distance?: number;
+          duration?: number;
+          legs?: Array<{
+            summary?: string;
+            steps?: Array<{
+              distance?: number;
+              duration?: number;
+              name?: string;
+              maneuver?: {
+                type?: string;
+                modifier?: string;
+                location?: [number, number];
+              };
+            }>;
+          }>;
+        }>;
+      };
+      const route = data.routes?.[0];
+      if (!route || data.code !== "Ok") {
+        res.status(404).json({
+          error: lang === "fr" ? "Aucun itinéraire trouvé." : "لم يُعثر على مسار متاح.",
+        });
+        return;
+      }
+      const leg = route.legs?.[0];
+      const steps = (leg?.steps ?? [])
+        .slice(0, 20)
+        .map((s) => {
+          const loc = s.maneuver?.location;
+          return {
+            instruction: formatManeuver(s.maneuver?.type, s.maneuver?.modifier, s.name),
+            distanceMeters: Math.round(Number(s.distance) || 0),
+            durationSeconds: Math.round(Number(s.duration) || 0),
+            lat: Array.isArray(loc) ? Number(loc[1]) : undefined,
+            lng: Array.isArray(loc) ? Number(loc[0]) : undefined,
+          };
+        })
+        .filter((s) => s.instruction.length > 0);
+
+      res.json({
+        distanceMeters: Math.round(Number(route.distance) || 0),
+        durationSeconds: Math.round(Number(route.duration) || 0),
+        summary: sanitizeString(leg?.summary, 140),
+        steps,
+        mode: rawMode === "walking" ? "walking" : rawMode === "cycling" ? "cycling" : "driving",
+      });
+    } catch {
+      res.status(502).json({
+        error: lang === "fr" ? "Erreur réseau lors du calcul." : "خطأ في الشبكة أثناء حساب المسار.",
+      });
     }
   });
 

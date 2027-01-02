@@ -1,6 +1,6 @@
 {
   "name": "AMIGO1",
   "description": "AMIGO1 — Bilingual (Arabic/French) smart personal assistant with AI chat, learned skills builder, agreement rules, saved commands, and Smart Guard PIN lock.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["geolocation"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

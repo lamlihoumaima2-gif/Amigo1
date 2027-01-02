@@ -22,12 +22,18 @@ import { CommandsView } from "./components/CommandsView";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { FloatingAmigoWidget } from "./components/FloatingAmigoWidget";
 import { LinksView } from "./components/LinksView";
+import { NavigationModal } from "./components/NavigationModal";
 import { OfflineIndicator } from "./components/OfflineIndicator";
 import { SettingsModal } from "./components/SettingsModal";
 import { SkillsView } from "./components/SkillsView";
 import { SmartGuardGate } from "./components/SmartGuardGate";
 import { SmartGuardHeaderControl } from "./components/SmartGuardHeaderControl";
 import { VideoCallModal } from "./components/VideoCallModal";
+import {
+  formatGpsForContext,
+  type GeoPlace,
+  type GpsFix,
+} from "./utils/gpsNav";
 import {
   createConnectedLinkInFirestore,
   deleteConnectedLinkInFirestore,
@@ -211,6 +217,10 @@ export default function App() {
   const [closingSession, setClosingSession] = useState(false);
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const [videoCallOpen, setVideoCallOpen] = useState(false);
+  const [navOpen, setNavOpen] = useState(false);
+  const [gpsFix, setGpsFix] = useState<GpsFix | null>(null);
+  const [gpsAddress, setGpsAddress] = useState("");
+  const [navDestination, setNavDestination] = useState<GeoPlace | null>(null);
   const [floatingEnabled, setFloatingEnabled] = useState<boolean>(() => {
     try {
       return localStorage.getItem("amigo_floating_enabled") === "1";
@@ -807,6 +817,7 @@ export default function App() {
       `الأوامر المحفوظة: ${commands.length}`,
       `المهارات المكتسبة: ${skills.length}`,
       `الروابط والتطبيقات المرتبطة: ${connectedLinks.filter((l) => l.enabled).length} مفعّل من أصل ${connectedLinks.length}`,
+      formatGpsForContext(gpsFix, gpsAddress, navDestination, lang),
       skillList ? `تفاصيل المهارات:\n${skillList}` : "",
       entriesList ? `السجلات المحفوظة في المهارات:\n${entriesList}` : "",
       commandList ? `الأوامر الجاهزة:\n${commandList}` : "",
@@ -1857,6 +1868,7 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
               onClearChat={handleClearChat}
               onOpenAction={handleOpenAction}
               onOpenVideoCall={() => setVideoCallOpen(true)}
+              onOpenNavigation={() => setNavOpen(true)}
             />
           )}
 
@@ -1876,6 +1888,7 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
           {activeTab === "rules" && (
             <AgreementRulesView
               rules={agreementRules}
+              lang={lang}
               copy={copy}
               onAddRule={addAgreementRule}
               onUpdateRule={updateAgreementRule}
@@ -2085,9 +2098,25 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
             ]);
           }}
         />
+        <NavigationModal
+          open={navOpen}
+          lang={lang}
+          userName={accountProfile.fullName}
+          contextSummary={buildContextSummary()}
+          agreementRules={agreementRules}
+          brainPreference={brainPreference}
+          gpsFix={gpsFix}
+          gpsAddress={gpsAddress}
+          onUpdateGps={(fix, addr) => {
+            setGpsFix(fix);
+            if (addr) setGpsAddress(addr);
+          }}
+          onDestinationChange={setNavDestination}
+          onClose={() => setNavOpen(false)}
+        />
         <FloatingAmigoWidget
           enabled={floatingEnabled}
-          hiddenTemporarily={videoCallOpen}
+          hiddenTemporarily={videoCallOpen || navOpen}
           lang={lang}
           messages={messages}
           loading={loading}
@@ -2100,6 +2129,7 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
             void handleSupervisorCommand(text);
           }}
           onOpenVideoCall={() => setVideoCallOpen(true)}
+          onOpenNavigation={() => setNavOpen(true)}
           onOpenChat={() => setActiveTab("chat")}
           onDisable={() => setFloatingEnabled(false)}
         />

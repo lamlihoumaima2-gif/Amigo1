@@ -14,6 +14,7 @@ import {
   Loader2,
   MessageSquare,
   Minimize2,
+  Navigation,
   PictureInPicture2,
   Send,
   ShieldCheck,
@@ -113,6 +114,7 @@ interface FloatingAmigoWidgetProps {
   onSend: (text: string) => void;
   onSupervisorCommand: (text: string) => void;
   onOpenVideoCall: () => void;
+  onOpenNavigation: () => void;
   onOpenChat: () => void;
   onDisable: () => void;
 }
@@ -128,6 +130,7 @@ export function FloatingAmigoWidget({
   onSend,
   onSupervisorCommand,
   onOpenVideoCall,
+  onOpenNavigation,
   onOpenChat,
   onDisable,
 }: FloatingAmigoWidgetProps) {
@@ -436,6 +439,17 @@ export function FloatingAmigoWidget({
         >
           <Video className="w-3.5 h-3.5 shrink-0" />
           <span className="truncate">{isFr ? "Vidéo" : "فيديو"}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            if (!inOsPip) setExpanded(false);
+            onOpenNavigation();
+          }}
+          className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-[11px] font-semibold text-white min-h-[34px]"
+        >
+          <Navigation className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">{isFr ? "GPS" : "ملاحة"}</span>
         </button>
         <button
           type="button"
