@@ -15,6 +15,7 @@ import {
   Mic,
   MicOff,
   PhoneOff,
+  PictureInPicture2,
   ScanFace,
   Send,
   Sparkles,
@@ -172,6 +173,7 @@ export function VideoCallModal({
   const [micMuted, setMicMuted] = useState(false);
   const [speakerMuted, setSpeakerMuted] = useState(false);
   const [cameraOn, setCameraOn] = useState(true);
+  const [isPipActive, setIsPipActive] = useState(false);
   const [focusMode, setFocusMode] = useState<VideoFocusMode>("auto");
   const [transportMode, setTransportMode] = useState<"connecting" | "live" | "turn">(
     "connecting"
@@ -709,8 +711,8 @@ export function VideoCallModal({
             void runHttpVideoTurn({
               transcript:
                 lang === "fr"
-                  ? "L'appel vidéo vient de démarrer. Accueille le client, dis-lui ce que tu vois à la caméra et fais le lien avec la discussion précédente s'il y en a."
-                  : "بدأ الاتصال المرئي الآن. رحّب بالزبون وأخبره بما تراه في الكاميرا واربط ذلك بسلاسة مع محادثتكما السابقة إن وُجدت.",
+                  ? "Appel démarré. Dis en quelques mots ce que tu vois à la caméra."
+                  : "بدأ الاتصال. اذكر في بضع كلمات فقط ما تراه في الكاميرا.",
               speakReply: aiReplyModeRef.current === "voice",
               skipChatSync: true,
             });
@@ -953,8 +955,8 @@ export function VideoCallModal({
         void runHttpVideoTurn({
           transcript:
             lang === "fr"
-              ? "La session vidéo vient de démarrer. Décris brièvement ce que tu vois à la caméra, rappelle le lien avec la discussion précédente s'il y en a et invite le client à écrire sa demande."
-              : "بدأ الاتصال المرئي الآن. رحّب بالزبون وصِف باختصار ما تراه في الكاميرا واربط ذلك بمحادثتكما السابقة إن وُجدت، وأخبره أنك جاهز لقراءة ما يكتبه ومساعدته.",
+              ? "Appel démarré. Décris brièvement ce que tu vois. Réponse très courte."
+              : "بدأ الاتصال. صف باختصار شديد ما تراه فقط. رد قصير جداً.",
           speakReply: needsSpeaker,
           skipChatSync: true,
         });
@@ -1085,15 +1087,15 @@ export function VideoCallModal({
     const prompt =
       nextFocus === "face"
         ? lang === "fr"
-          ? "Regarde mon visage et mes expressions à la caméra maintenant et dis-moi ce que tu observes."
-          : "انظر الآن إلى وجهي وتعابيري في الكاميرا وتعرّف عليّ وأخبرني بما تلاحظه."
+          ? "Mode visage. Observation courte seulement."
+          : "وضع الوجه. ملاحظة قصيرة فقط."
         : nextFocus === "decision"
           ? lang === "fr"
-            ? "Observe ce que je te montre à la caméra et aide-moi à choisir la meilleure solution."
-            : "افحص ما أعرضه لك أمام الكاميرا الآن وساعدني في اختيار أحسن حل."
+            ? "Mode choix. Donne directement la meilleure option."
+            : "وضع القرار. أعطِ أفضل خيار مباشرة."
           : lang === "fr"
-            ? "Continue en mode appel vidéo complet : observe la caméra et conseille-moi."
-            : "تابع في الوضع الشامل: راقب الكاميرا وساعدني مباشرة.";
+            ? "Mode complet. Réponse courte directe."
+            : "وضع شامل. رد قصير مباشر.";
     sendLivePromptOrTurn(prompt, nextFocus);
   };
 
@@ -1101,11 +1103,11 @@ export function VideoCallModal({
     const prompt =
       focusMode === "face"
         ? lang === "fr"
-          ? "Analyse ce que tu vois sur mon visage et réagis naturellement."
-          : "تعرّف على وجهي وتفاعلي أمام الكاميرا الآن وأخبرني بملاحظتك."
+          ? "Décris le visage brièvement."
+          : "صف ما يظهر على الوجه باختصار."
         : lang === "fr"
-          ? "Regarde attentivement ce qui est devant la caméra et recommande la meilleure solution."
-          : "انظر بدقة لما تراه الكاميرا الآن واقترح لي أحسن حل عملي.";
+          ? "Analyse la caméra et donne la meilleure option en 1 phrase courte."
+          : "حلّل الكاميرا وأعطِ أفضل حل في جملة قصيرة.";
     sendLivePromptOrTurn(prompt);
   };
 
@@ -1200,9 +1202,29 @@ export function VideoCallModal({
           }
         : undefined;
 
+    if (
+      typeof document !== "undefined" &&
+      document.pictureInPictureElement === videoRef.current
+    ) {
+      void document.exitPictureInPicture().catch(() => {});
+    }
+    setIsPipActive(false);
     teardownAllResources();
     onClose(summary);
   };
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const onEnter = () => setIsPipActive(true);
+    const onLeave = () => setIsPipActive(false);
+    video.addEventListener("enterpictureinpicture", onEnter);
+    video.addEventListener("leavepictureinpicture", onLeave);
+    return () => {
+      video.removeEventListener("enterpictureinpicture", onEnter);
+      video.removeEventListener("leavepictureinpicture", onLeave);
+    };
+  }, [cameraReady, callPhase]);
 
   if (!open) return null;
 
@@ -1394,8 +1416,10 @@ export function VideoCallModal({
       aria-label={lang === "fr" ? "Appel vidéo AMIGO1" : "اتصال مرئي مع AMIGO1"}
       className="fixed inset-0 z-50 bg-slate-950 text-white flex flex-col lg:grid lg:grid-cols-[1fr_360px] overflow-hidden"
     >
-      {/* Left / Primary Live Video Viewport */}
-      <div className="relative flex-1 min-h-0 bg-slate-950 overflow-hidden flex items-center justify-center">
+      {/* Left / Primary Live Video Column: Camera Frame ABOVE, All Text & Controls BELOW */}
+      <div className="flex flex-col flex-1 min-h-0 bg-slate-950 overflow-hidden">
+        {/* Unobstructed Live Camera Viewport */}
+        <div className="relative flex-1 min-h-0 bg-slate-950 overflow-hidden flex items-center justify-center">
         <video
           ref={videoRef}
           autoPlay
@@ -1459,18 +1483,18 @@ export function VideoCallModal({
           </div>
         )}
 
-        {/* Top WhatsApp-style Caller Header Scrim */}
-        <div className="absolute top-0 inset-x-0 z-20 p-3 sm:p-4 bg-gradient-to-b from-black/85 via-black/50 to-transparent">
+        {/* Slim Top Caller Header Scrim */}
+        <div className="absolute top-0 inset-x-0 z-20 px-3 pt-2 pb-4 bg-gradient-to-b from-black/80 via-black/45 to-transparent">
           <div className="flex items-start justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
               <div
-                className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 border transition-colors ${
+                className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 border transition-colors ${
                   aiSpeaking
                     ? "bg-emerald-600 border-emerald-300 shadow-lg shadow-emerald-600/40"
                     : "bg-slate-800/90 border-white/20"
                 }`}
               >
-                <Bot className="w-5 h-5 text-white" />
+                <Bot className="w-4 h-4 text-white" />
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
@@ -1487,14 +1511,57 @@ export function VideoCallModal({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={handleEndCall}
-              aria-label={lang === "fr" ? "Fermer" : "إغلاق"}
-              className="min-h-[40px] min-w-[40px] rounded-full bg-black/45 hover:bg-black/70 border border-white/20 flex items-center justify-center backdrop-blur-sm shrink-0"
-            >
-              <X className="w-5 h-5 text-white" />
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {typeof document !== "undefined" &&
+                document.pictureInPictureEnabled &&
+                cameraOn &&
+                cameraReady && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const video = videoRef.current;
+                      if (!video) return;
+                      if (document.pictureInPictureElement === video) {
+                        void document.exitPictureInPicture().catch(() => {});
+                      } else {
+                        void video
+                          .requestPictureInPicture()
+                          .then(() => setIsPipActive(true))
+                          .catch(() => setIsPipActive(false));
+                      }
+                    }}
+                    aria-label={
+                      isPipActive
+                        ? lang === "fr"
+                          ? "Quitter le mode flottant"
+                          : "إغلاق الفيديو العائم"
+                        : lang === "fr"
+                          ? "Afficher en fenêtre flottante (PiP)"
+                          : "تصغير الفيديو كنافذة عائمة فوق الهاتف"
+                    }
+                    title={
+                      lang === "fr"
+                        ? "Fenêtre flottante (PiP)"
+                        : "فيديو عائم فوق الشاشة"
+                    }
+                    className={`min-h-[40px] min-w-[40px] rounded-full border flex items-center justify-center backdrop-blur-sm shrink-0 transition-colors ${
+                      isPipActive
+                        ? "bg-emerald-600 border-emerald-300 text-white"
+                        : "bg-black/45 hover:bg-black/70 border-white/20 text-white"
+                    }`}
+                  >
+                    <PictureInPicture2 className="w-4 h-4" />
+                  </button>
+                )}
+              <button
+                type="button"
+                onClick={handleEndCall}
+                aria-label={lang === "fr" ? "Fermer" : "إغلاق"}
+                className="min-h-[40px] min-w-[40px] rounded-full bg-black/45 hover:bg-black/70 border border-white/20 flex items-center justify-center backdrop-blur-sm shrink-0"
+              >
+                <X className="w-5 h-5 text-white" />
+              </button>
+            </div>
           </div>
 
           {/* Independent Controls: My Input (Voice/Text) + AMIGO1 Reply (Voice/Text) + Focus Mode */}
@@ -1635,39 +1702,73 @@ export function VideoCallModal({
           </span>
         </div>
 
-        {/* Bottom Scrim: Written/Voice Subtitles + ALWAYS-VISIBLE Typing Input + Controls */}
-        <div className="absolute bottom-0 inset-x-0 z-20 p-3 sm:p-5 bg-gradient-to-t from-black/95 via-black/80 to-transparent space-y-2">
+        {/* Compact Floating Zoom Selector pinned right at bottom edge of camera frame */}
+        {cameraOn && cameraReady && (
+          <div className="absolute bottom-2 inset-x-0 z-10 flex justify-center pointer-events-none">
+            <div
+              dir="ltr"
+              role="group"
+              aria-label={
+                lang === "fr" ? "Zoom de la caméra" : "تكبير وتصغير الكاميرا"
+              }
+              className="pointer-events-auto inline-flex items-center gap-0.5 p-0.5 rounded-full bg-black/55 backdrop-blur-md border border-white/20 shadow-lg"
+            >
+              {CAMERA_ZOOM_PRESETS.map((z) => {
+                const active = zoomState.requested === z;
+                return (
+                  <button
+                    key={z}
+                    type="button"
+                    onClick={() => void handleSelectZoom(z)}
+                    aria-pressed={active}
+                    className={`min-w-[40px] h-7 px-2 rounded-full text-[11px] font-mono font-bold transition-colors ${
+                      active
+                        ? "bg-amber-400 text-slate-950 shadow-sm"
+                        : "text-slate-100 hover:bg-white/15"
+                    }`}
+                  >
+                    {getZoomLabel(z)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+        </div>
+
+        {/* Dedicated Bottom Dock BELOW the Camera Image: Subtitles + Input + Controls */}
+        <div className="shrink-0 bg-slate-950 border-t border-white/15 px-3 pt-2 pb-safe space-y-2 z-20">
           {(liveAiSubtitle ||
             liveUserSubtitle ||
             visualObservation ||
             bestChoiceTitle ||
             recommendations.length > 0) && (
-            <div className="max-w-xl mx-auto rounded-2xl bg-slate-900/85 backdrop-blur-md border border-white/15 px-3.5 py-2 space-y-1 max-h-36 overflow-y-auto">
+            <div className="max-w-xl mx-auto rounded-xl bg-slate-900 border border-white/15 px-3 py-1.5 space-y-0.5 max-h-24 overflow-y-auto">
               {visualObservation && (
-                <p className="text-[11px] text-emerald-300 flex items-center gap-1.5">
-                  <Eye className="w-3.5 h-3.5 shrink-0" />
-                  <span>{visualObservation}</span>
+                <p className="text-[11px] text-emerald-300 flex items-center gap-1.5 leading-snug">
+                  <Eye className="w-3 h-3 shrink-0" />
+                  <span className="truncate">{visualObservation}</span>
                 </p>
               )}
               {liveUserSubtitle && (
-                <p className="text-xs text-slate-300">
+                <p className="text-[11px] text-slate-400 leading-snug truncate">
                   {lang === "fr" ? "Vous : " : "أنت: "}
                   {liveUserSubtitle}
                 </p>
               )}
               {liveAiSubtitle && (
-                <p className="text-xs sm:text-sm text-white leading-relaxed">
+                <p className="text-xs sm:text-sm font-medium text-white leading-snug">
                   {liveAiSubtitle}
                 </p>
               )}
               {bestChoiceTitle && (
-                <div className="lg:hidden pt-1 flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
-                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>{bestChoiceTitle}</span>
+                <div className="lg:hidden pt-0.5 flex items-center gap-1 text-[11px] font-semibold text-emerald-300">
+                  <CheckCircle2 className="w-3 h-3 shrink-0" />
+                  <span className="truncate">{bestChoiceTitle}</span>
                 </div>
               )}
               {recommendations.length > 0 && (
-                <div className="lg:hidden pt-1 flex flex-wrap gap-1.5">
+                <div className="lg:hidden pt-1 flex flex-wrap gap-1">
                   {recommendations.slice(0, 2).map((rec, idx) => (
                     <button
                       key={idx}
@@ -1675,11 +1776,11 @@ export function VideoCallModal({
                       onClick={() =>
                         sendLivePromptOrTurn(
                           lang === "fr"
-                            ? `Explique cette option : ${rec}`
-                            : `اشرح لي هذا الخيار وهل هو الأفضل: ${rec}`
+                            ? `En bref : ${rec}`
+                            : `باختصار: ${rec}`
                         )
                       }
-                      className="text-start px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-[11px] text-slate-100 line-clamp-1"
+                      className="text-start px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-[10px] text-slate-100 line-clamp-1"
                     >
                       {rec}
                     </button>
@@ -1701,16 +1802,16 @@ export function VideoCallModal({
               onChange={(e) => setTextDraft(e.target.value)}
               placeholder={
                 lang === "fr"
-                  ? "Écrivez à AMIGO1 pendant l'appel..."
-                  : "اكتب لـ AMIGO1 هنا أثناء الاتصال المرئي..."
+                  ? "Écrivez à AMIGO1..."
+                  : "اكتب لـ AMIGO1 هنا..."
               }
-              className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-900/95 backdrop-blur-md border border-white/25 text-xs sm:text-sm text-white placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 min-h-[44px]"
+              className="flex-1 px-3 py-2 rounded-xl bg-slate-900 border border-white/20 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 min-h-[40px]"
             />
             <button
               type="submit"
               disabled={!textDraft.trim() || turnBusy}
               aria-label={lang === "fr" ? "Envoyer" : "إرسال"}
-              className="min-h-[44px] min-w-[44px] rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 flex items-center justify-center text-white shrink-0"
+              className="min-h-[40px] min-w-[40px] rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 flex items-center justify-center text-white shrink-0"
             >
               {turnBusy ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -1721,7 +1822,7 @@ export function VideoCallModal({
           </form>
 
           {/* Voice turn button (when in HTTP Voice fallback) + Inspect Camera Now */}
-          <div className="max-w-xl mx-auto flex flex-wrap items-center justify-center gap-2">
+          <div className="max-w-xl mx-auto flex items-center justify-center gap-2">
             {userInputMode === "voice" && transportMode === "turn" && (
               <button
                 type="button"
@@ -1731,21 +1832,21 @@ export function VideoCallModal({
                     ? stopVoiceTurnRecording
                     : startVoiceTurnRecording
                 }
-                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold min-h-[40px] transition-colors ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold min-h-[36px] transition-colors ${
                   isHoldingVoiceTurn
                     ? "bg-rose-600 hover:bg-rose-500 text-white"
                     : "bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white"
                 }`}
               >
-                <Mic className="w-4 h-4 shrink-0" />
+                <Mic className="w-3.5 h-3.5 shrink-0" />
                 <span>
                   {isHoldingVoiceTurn
                     ? lang === "fr"
                       ? "Arrêter & envoyer"
-                      : "إيقاف وإرسال الصوت"
+                      : "إيقاف وإرسال"
                     : lang === "fr"
-                      ? "Parler à AMIGO1"
-                      : "تحدث الآن بالصوت"}
+                      ? "Parler"
+                      : "تحدث الآن"}
                 </span>
               </button>
             )}
@@ -1754,53 +1855,18 @@ export function VideoCallModal({
               type="button"
               disabled={turnBusy || !cameraReady}
               onClick={handleInspectNow}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 disabled:opacity-50 border border-white/20 text-xs font-medium text-white min-h-[40px]"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-50 border border-white/15 text-xs font-medium text-white min-h-[36px]"
             >
               {turnBusy ? (
-                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
               ) : (
-                <Eye className="w-4 h-4 shrink-0" />
+                <Eye className="w-3.5 h-3.5 shrink-0" />
               )}
               <span>
-                {lang === "fr"
-                  ? "Analyser ce que je montre"
-                  : "انظر وحلّل ما أريك الآن"}
+                {lang === "fr" ? "Analyser" : "تحليل الآن"}
               </span>
             </button>
           </div>
-
-          {/* Camera Zoom Presets (0.5x / 1x / 2x / 3x) */}
-          {cameraOn && cameraReady && (
-            <div className="flex justify-center">
-              <div
-                dir="ltr"
-                role="group"
-                aria-label={
-                  lang === "fr" ? "Zoom de la caméra" : "تكبير وتصغير الكاميرا"
-                }
-                className="inline-flex items-center gap-1 p-1 rounded-full bg-black/60 backdrop-blur-md border border-white/20 shadow-lg"
-              >
-                {CAMERA_ZOOM_PRESETS.map((z) => {
-                  const active = zoomState.requested === z;
-                  return (
-                    <button
-                      key={z}
-                      type="button"
-                      onClick={() => void handleSelectZoom(z)}
-                      aria-pressed={active}
-                      className={`min-w-[44px] h-8 px-2.5 rounded-full text-xs font-mono font-bold transition-colors ${
-                        active
-                          ? "bg-amber-400 text-slate-950 shadow-sm"
-                          : "text-slate-100 hover:bg-white/15"
-                      }`}
-                    >
-                      {getZoomLabel(z)}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
 
           {/* WhatsApp-Style Main Bottom Control Buttons */}
           <div className="flex items-center justify-center gap-3 sm:gap-4 pt-0.5 pb-safe">
@@ -1991,8 +2057,8 @@ export function VideoCallModal({
                       onClick={() =>
                         sendLivePromptOrTurn(
                           lang === "fr"
-                            ? `Explique davantage cette option : ${rec}`
-                            : `اشرح لي أكثر هذا الخيار وهل هو الأنسب لي: ${rec}`
+                            ? `En bref : ${rec}`
+                            : `باختصار: ${rec}`
                         )
                       }
                       className="w-full text-start px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-950 border border-slate-700 text-xs text-slate-100 leading-relaxed transition-colors min-h-[40px]"

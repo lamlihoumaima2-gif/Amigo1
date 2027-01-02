@@ -6,6 +6,7 @@ import {
   Globe,
   Link2,
   Mail,
+  PictureInPicture2,
   ScrollText,
   Settings,
   Terminal,
@@ -19,6 +20,7 @@ import { ChatParamsModal } from "./components/ChatParamsModal";
 import { ChatView } from "./components/ChatView";
 import { CommandsView } from "./components/CommandsView";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { FloatingAmigoWidget } from "./components/FloatingAmigoWidget";
 import { LinksView } from "./components/LinksView";
 import { OfflineIndicator } from "./components/OfflineIndicator";
 import { SettingsModal } from "./components/SettingsModal";
@@ -209,6 +211,38 @@ export default function App() {
   const [closingSession, setClosingSession] = useState(false);
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const [videoCallOpen, setVideoCallOpen] = useState(false);
+  const [floatingEnabled, setFloatingEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("amigo_floating_enabled") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [openPipToken, setOpenPipToken] = useState(0);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        "amigo_floating_enabled",
+        floatingEnabled ? "1" : "0"
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [floatingEnabled]);
+
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("video") === "1") {
+        setVideoCallOpen(true);
+      } else if (params.get("tab") === "chat") {
+        setActiveTab("chat");
+      }
+    } catch {
+      // ignore URL errors
+    }
+  }, []);
 
   const copy = COPY[lang];
 
@@ -1744,6 +1778,32 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
             </button>
             <button
               type="button"
+              onClick={() => setFloatingEnabled((prev) => !prev)}
+              aria-label={
+                floatingEnabled
+                  ? lang === "fr"
+                    ? "Masquer AMIGO1 flottant"
+                    : "إخفاء فقاعة AMIGO1 العائمة"
+                  : lang === "fr"
+                    ? "Activer AMIGO1 flottant"
+                    : "تشغيل AMIGO1 كفقاعة عائمة فوق الشاشة"
+              }
+              aria-pressed={floatingEnabled}
+              title={
+                lang === "fr"
+                  ? "AMIGO1 flottant"
+                  : "AMIGO1 العائم فوق الشاشة"
+              }
+              className={`inline-flex items-center justify-center p-1.5 rounded-lg transition-colors min-h-[34px] min-w-[34px] ${
+                floatingEnabled
+                  ? "bg-white/25 text-white ring-1 ring-white/40"
+                  : "text-blue-50 hover:text-white hover:bg-white/15"
+              }`}
+            >
+              <PictureInPicture2 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
               onClick={() => setSettingsOpen(true)}
               aria-label={copy.settingsTitle}
               title={copy.settingsTitle}
@@ -1924,6 +1984,9 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
           onToggleLang={handleToggleLang}
           onExportBackup={handleExportBackup}
           onClearChat={handleClearChat}
+          floatingEnabled={floatingEnabled}
+          onToggleFloating={() => setFloatingEnabled((prev) => !prev)}
+          onOpenFloatingWindow={() => setOpenPipToken((t) => t + 1)}
         />
 
         <AccountProfileModal
@@ -2021,6 +2084,24 @@ ${qaText ? `إجاباتي على الأسئلة:\n${qaText}` : ""}`;
               },
             ]);
           }}
+        />
+        <FloatingAmigoWidget
+          enabled={floatingEnabled}
+          hiddenTemporarily={videoCallOpen}
+          lang={lang}
+          messages={messages}
+          loading={loading}
+          activeBrain={activeBrain ?? keysStatus?.activeDefault ?? null}
+          openPipRequestToken={openPipToken}
+          onSend={(text) => {
+            void handleSend(text);
+          }}
+          onSupervisorCommand={(text) => {
+            void handleSupervisorCommand(text);
+          }}
+          onOpenVideoCall={() => setVideoCallOpen(true)}
+          onOpenChat={() => setActiveTab("chat")}
+          onDisable={() => setFloatingEnabled(false)}
         />
       </div>
         </SmartGuardGate>

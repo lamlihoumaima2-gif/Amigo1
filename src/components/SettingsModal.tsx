@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, Download, Globe, LogOut, Moon, Sun, Trash2, X } from "lucide-react";
+import { Check, Download, Globe, LogOut, Moon, PictureInPicture2, Sun, Trash2, X } from "lucide-react";
 import type {
   ActiveBrainState,
   AppCopy,
@@ -45,6 +45,9 @@ interface SettingsModalProps {
   onToggleLang: () => void;
   onExportBackup: () => void;
   onClearChat: () => void;
+  floatingEnabled: boolean;
+  onToggleFloating: () => void;
+  onOpenFloatingWindow: () => void;
 }
 
 export function SettingsModal({
@@ -65,6 +68,9 @@ export function SettingsModal({
   onToggleLang,
   onExportBackup,
   onClearChat,
+  floatingEnabled,
+  onToggleFloating,
+  onOpenFloatingWindow,
 }: SettingsModalProps) {
   const [confirmClear, setConfirmClear] = useState(false);
 
@@ -187,6 +193,59 @@ export function SettingsModal({
           </div>
 
           <PWAInstallButton lang={lang} variant="row" />
+
+          <div className="py-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-slate-800">
+                  {lang === "fr"
+                    ? "AMIGO1 flottant"
+                    : "AMIGO1 العائم فوق الشاشة"}
+                </p>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {lang === "fr"
+                    ? "Bulle mobile déplaçable + fenêtre flottante (PiP) quand le navigateur le permet."
+                    : "فقاعة عائمة يمكن سحبها داخل التطبيق + نافذة عائمة (PiP) فوق الشاشة."}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={floatingEnabled}
+                onClick={onToggleFloating}
+                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors ${
+                  floatingEnabled ? "bg-blue-700" : "bg-slate-300"
+                }`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                    floatingEnabled
+                      ? lang === "fr"
+                        ? "translate-x-6"
+                        : "-translate-x-6"
+                      : lang === "fr"
+                        ? "translate-x-1"
+                        : "-translate-x-1"
+                  }`}
+                />
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenFloatingWindow();
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg min-h-[38px]"
+            >
+              <PictureInPicture2 className="w-3.5 h-3.5" />
+              <span>
+                {lang === "fr"
+                  ? "Ouvrir en fenêtre flottante / Guide téléphone"
+                  : "فتح كنافذة عائمة / طريقة الهاتف"}
+              </span>
+            </button>
+          </div>
 
           <div className="py-3.5 flex items-center justify-between gap-4">
             <div className="min-w-0">

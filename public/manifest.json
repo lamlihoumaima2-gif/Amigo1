@@ -37,5 +37,19 @@
       "type": "image/svg+xml",
       "purpose": "any"
     }
+  ],
+  "shortcuts": [
+    {
+      "name": "المحادثة السريعة",
+      "short_name": "محادثة",
+      "url": "/?tab=chat",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "اتصال مرئي عائم",
+      "short_name": "فيديو",
+      "url": "/?video=1",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192" }]
+    }
   ]
 }

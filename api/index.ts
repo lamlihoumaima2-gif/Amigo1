@@ -4614,32 +4614,35 @@ function buildVideoCallInstruction(params: {
   const focusNote =
     params.focusMode === "face"
       ? params.lang === "fr"
-        ? "Priorité : observe attentivement le visage, les expressions et la présence du client à la caméra (sans deviner son identité légale ni inventer de détails s'il est hors cadre), puis accueille-le chaleureusement et adapte ton aide."
-        : "الأولوية الآن: راقب وجه الزبون وتعابيره وحضوره أمام الكاميرا بدقة (دون اختلاق تفاصيل غير ظاهرة إذا كان خارج الإطار أو الإضاءة ضعيفة)، رحّب به بدفء وقدّم المساعدة المناسبة لحالته."
+        ? "Mode visage : signale brièvement ce qui est visible (expression, éclairage, cadrage) sans inventer d'identité."
+        : "وضع الوجه: اذكر بإيجاز شديد ما يظهر (التعبير، الإضاءة، الوضوح) دون اختلاق هوية."
       : params.focusMode === "decision"
         ? params.lang === "fr"
-          ? "Priorité : examine attentivement l'objet, le produit, l'écran ou le problème montré à la caméra, compare les options visibles et aide le client à choisir LA meilleure solution concrète étape par étape."
-          : "الأولوية الآن: افحص بدقة ما يعرضه الزبون أمام الكاميرا (منتج، خيارات، مستند، جهاز أو مشكلة)، قارن الخيارات الظاهرة بوضوح وساعده في اختيار أحسن حل عملي خطوة بخطوة."
+          ? "Mode choix : identifie l'objet/option visible et donne immédiatement le meilleur choix concret."
+          : "وضع القرار: حدّد الشيء أو الخيارات الظاهرة وأعطِ فوراً أحسن اختيار مباشر."
         : params.lang === "fr"
-          ? "Tu es en appel vidéo en direct (style WhatsApp) avec le client : tu vois sa caméra (visage et/ou ce qu'il te montre) et tu l'écoutes. Réponds de façon humaine, chaleureuse, naturelle et concise (2 à 4 phrases courtes), décris uniquement ce que tu vois réellement, et propose toujours la meilleure solution pratique."
-          : "أنت الآن في اتصال مرئي مباشر (مثل مكالمة فيديو على واتساب) مع الزبون: ترى الكاميرا الخاصة به (وجهه وتفاعله أو ما يعرضه لك بالكاميرا) وتسمعه مباشرة. تحدّث معه بأسلوب إنساني دافئ وطبيعي ومختصر (2 إلى 4 جمل واضحة)، صِف بدقة فقط ما تراه فعلاً أمام الكاميرا، وساعده في اختيار أحسن حل عملي فوراً.";
+          ? "Tu es en appel vidéo direct : tu vois la caméra et tu réponds comme une machine précise."
+          : "أنت في اتصال مرئي مباشر: ترى الكاميرا وتجيب بدقة واختصار مثل الآلة.";
 
   return [
     params.lang === "fr"
-      ? "Tu es AMIGO1 en appel vidéo en direct. Réponds uniquement en français naturel."
-      : "أنت AMIGO1 في مكالمة فيديو مباشرة. تحدّث باللغة العربية الطبيعية والواضحة فقط.",
+      ? "Tu es AMIGO1 en appel vidéo. Réponds uniquement en français."
+      : "أنت AMIGO1 في مكالمة فيديو. أجب بالعربية فقط.",
+    params.lang === "fr"
+      ? "RÈGLE STRICTE : Réponse ultra-courte, directe et sèche comme une machine. 1 phrase courte maximum (10 à 15 mots max). Aucun bavardage, aucune politesse inutile, aucune introduction, aucune répétition."
+      : "قاعدة صارمة: رد قصير جداً ومباشر مثل الآلة. جملة واحدة قصيرة أو كلمات محددة فقط (بحد أقصى 12 كلمة). ممنوع الترحيب الطويل، المجاملات، المقدمات، التكرار، أو كثرة الكلام.",
     focusNote,
     params.userName ? `Client / صاحب الحساب: ${sanitizeString(params.userName, 80)}` : "",
     activeRules ? `Active user rules:\n${activeRules}` : "",
     params.contextSummary ? `User context:\n${sanitizeString(params.contextSummary, 2000)}` : "",
     priorChatLines
       ? (params.lang === "fr"
-          ? `Discussion texte précédente avec ce même client (assure la continuité naturelle) :\n${priorChatLines}`
-          : `المحادثة العادية السابقة مع نفس الزبون (أكمل منها بسلاسة وتذكّرها):\n${priorChatLines}`)
+          ? `Contexte texte récent :\n${priorChatLines}`
+          : `سياق المحادثة السابقة:\n${priorChatLines}`)
       : "",
     params.lang === "fr"
-      ? "Ne mentionne jamais d'outils internes ni de détails techniques. Sois rassurant, vif et utile."
-      : "لا تذكر أي أسماء أدوات داخلية أو تفاصيل تقنية. كن ودوداً وسريع البديهة ومفيداً.",
+      ? "Ne mentionne jamais d'outils internes ni de détails techniques. Va droit au fait."
+      : "لا تذكر أي أدوات داخلية أو تفاصيل تقنية. اذكر المعلومة فقط مباشرة.",
   ]
     .filter(Boolean)
     .join("\n");
@@ -4738,8 +4741,8 @@ app.post("/api/amigo/video-turn", async (req, res) => {
         : audioBase64
           ? "Listen to the customer's attached voice audio while looking at the live camera frame."
           : lang === "fr"
-            ? "Observe ce que montre la caméra maintenant (visage du client ou objet devant lui) et réponds naturellement comme dans un appel vidéo WhatsApp pour l'aider à choisir la meilleure solution."
-            : "انظر إلى لقطة الكاميرا الآن (وجه الزبون أو الشيء الذي يعرضه أمام الكاميرا) وأجب بشكل طبيعي كمحادثة فيديو على واتساب لمساعدته في اختيار أحسن حل.",
+            ? "Observe la caméra et réponds en une phrase très courte et directe comme une machine."
+            : "انظر للكاميرا وأجب بجملة واحدة قصيرة ومباشرة مثل الآلة دون كلام زائد.",
     ]
       .filter(Boolean)
       .join("\n\n");
@@ -4760,8 +4763,8 @@ app.post("/api/amigo/video-turn", async (req, res) => {
       }) +
       "\n" +
       (lang === "fr"
-        ? "Retourne un objet JSON strict avec : reply (réponse parlée naturelle 2-3 phrases), visualObservation (1 phrase courte décrivant ce qui est vu à la caméra), bestChoiceTitle (titre court du meilleur choix si applicable), recommendations (liste de 0 à 3 conseils/choix courts), userTranscript (transcription si audio envoyé)."
-        : "أرجع كائن JSON دقيق يحتوي على: reply (رد صوتي طبيعي وودود في 2-3 جمل)، visualObservation (جملة قصيرة تصف ما تراه الكاميرا بدقة)، bestChoiceTitle (عنوان أقوى حل مقترح إن وجد)، recommendations (قائمة من 0 إلى 3 خيارات أو خطوات عملية قصيرة)، userTranscript (تفريغ كلام الزبون إن أُرسل صوت).");
+        ? "Retourne un objet JSON strict avec : reply (1 phrase ultra-courte et directe, 10-15 mots max, ton sec de machine, sans bavardage), visualObservation (3-7 mots max décrivant l'élément vu), bestChoiceTitle (2-4 mots max si applicable, sinon vide), recommendations (0 à 2 options ultra-courtes de quelques mots max), userTranscript (transcription si audio envoyé)."
+        : "أرجع كائن JSON دقيق يحتوي على: reply (جملة واحدة قصيرة جداً ومباشرة كالآلة، بحد أقصى 12 كلمة، بلا مقدمات أو مجاملات أو شرح زائد)، visualObservation (3 إلى 7 كلمات فقط تصف ما تراه الكاميرا)، bestChoiceTitle (2 إلى 4 كلمات فقط لأفضل خيار إن وجد وإلا فارغ)، recommendations (0 إلى 2 خيارات قصيرة جداً بكلمات معدودة فقط)، userTranscript (تفريغ كلام الزبون إن أُرسل صوت).");
 
     const interaction = await withTimeout(
       ai.interactions.create({
@@ -4795,13 +4798,11 @@ app.post("/api/amigo/video-turn", async (req, res) => {
     const raw = interaction.output_text?.trim() || "{}";
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     const reply =
-      sanitizeString(parsed.reply, 900) ||
-      (lang === "fr"
-        ? "Je vous vois bien. Montrez-moi ce que vous voulez comparer et je vous aide tout de suite."
-        : "أراك بوضوح. قرّب من الكاميرا ما تريد أن نختاره معاً وسأساعدك فوراً.");
-    const visualObservation = sanitizeString(parsed.visualObservation, 240);
-    const bestChoiceTitle = sanitizeString(parsed.bestChoiceTitle, 120);
-    const recommendations = sanitizeStringArray(parsed.recommendations, 3, 180);
+      sanitizeString(parsed.reply, 260) ||
+      (lang === "fr" ? "Prêt. Montrez l'objet." : "جاهز. أرني المطلوب.");
+    const visualObservation = sanitizeString(parsed.visualObservation, 120);
+    const bestChoiceTitle = sanitizeString(parsed.bestChoiceTitle, 70);
+    const recommendations = sanitizeStringArray(parsed.recommendations, 2, 80);
     const userTranscript = sanitizeString(parsed.userTranscript, 400);
 
     res.json({
