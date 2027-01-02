@@ -7,11 +7,18 @@ import {
   type FormEvent,
 } from "react";
 import {
+  ArrowLeft,
+  ArrowUpDown,
   Bike,
+  Camera,
+  Car,
   Compass,
   ExternalLink,
+  Eye,
   Footprints,
+  Layers,
   Loader2,
+  Map as MapIcon,
   MapPin,
   Navigation,
   RefreshCw,
@@ -19,8 +26,6 @@ import {
   SwitchCamera,
   Volume2,
   VolumeX,
-  Car,
-  Eye,
   X,
 } from "lucide-react";
 import {
@@ -53,6 +58,11 @@ import {
   type NavMode,
   type NavRoute,
 } from "../utils/gpsNav";
+import { LiveOsmMap } from "./LiveOsmMap";
+
+type NavPhase = "plan" | "active";
+type NavViewMode = "map" | "camera" | "both";
+type OriginMode = "gps" | "custom";
 
 interface NavigationModalProps {
   open: boolean;
@@ -89,9 +99,20 @@ export function NavigationModal({
   const lastGeocodeRef = useRef<{ lat: number; lng: number; at: number } | null>(
     null
   );
+  const lastRoutedRef = useRef<{
+    originLat: number;
+    originLng: number;
+    destId: string;
+    mode: NavMode;
+  } | null>(null);
+  const lastSpokenStepKeyRef = useRef<string>("");
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const autoGuideTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(false);
+
+  const [navPhase, setNavPhase] = useState<NavPhase>("plan");
+  const [viewMode, setViewMode] = useState<NavViewMode>("both");
+  const [recenterSignal, setRecenterSignal] = useState(0);
 
   const [facingMode, setFacingMode] = useState<"environment" | "user">(
     "environment"
@@ -110,10 +131,20 @@ export function NavigationModal({
   >("idle");
   const [gpsError, setGpsError] = useState<string | null>(null);
 
-  const [searchQuery, setSearchQuery] = useState("");
-  const [searching, setSearching] = useState(false);
-  const [searchResults, setSearchResults] = useState<GeoPlace[]>([]);
+  // Origin state (live GPS or custom searched start address)
+  const [originMode, setOriginMode] = useState<OriginMode>("gps");
+  const [customOrigin, setCustomOrigin] = useState<GeoPlace | null>(null);
+  const [originQuery, setOriginQuery] = useState("");
+  const [originSearching, setOriginSearching] = useState(false);
+  const [originResults, setOriginResults] = useState<GeoPlace[]>([]);
+  const [originError, setOriginError] = useState<string | null>(null);
+
+  // Destination state
+  const [destQuery, setDestQuery] = useState("");
+  const [destSearching, setDestSearching] = useState(false);
+  const [destResults, setDestResults] = useState<GeoPlace[]>([]);
   const [destination, setDestination] = useState<GeoPlace | null>(null);
+
   const [navMode, setNavMode] = useState<NavMode>("driving");
   const [route, setRoute] = useState<NavRoute | null>(null);
   const [routeLoading, setRouteLoading] = useState(false);
@@ -124,6 +155,64 @@ export function NavigationModal({
   const [guiding, setGuiding] = useState(false);
   const [guidanceText, setGuidanceText] = useState("");
   const [visualHint, setVisualHint] = useState("");
+
+  const effectiveOrigin = useMemo<{ lat: number; lng: number } | null>(() => {
+    if (originMode === "custom" && customOrigin) {
+      return { lat: customOrigin.lat, lng: customOrigin.lng };
+    }
+    return gpsFix ? { lat: gpsFix.lat, lng: gpsFix.lng } : null;
+  }, [customOrigin, gpsFix, originMode]);
+
+  const stopAudio = useCallback(() => {
+    if (audioRef.current) {
+      try {
+        audioRef.current.pause();
+      } catch {
+        // ignore
+      }
+      audioRef.current = null;
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
+  const speakText = useCallback(
+    async (text: string) => {
+      if (!voiceEnabled || !text.trim()) return;
+      stopAudio();
+      try {
+        const audioBase64 = await fetchAmigoTtsAudio(text, lang);
+        if (audioBase64 && mountedRef.current) {
+          const audio = new Audio(`data:audio/wav;base64,${audioBase64}`);
+          audioRef.current = audio;
+          await audio.play().catch(() => {});
+          return;
+        }
+      } catch {
+        // fallback below
+      }
+      if (
+        mountedRef.current &&
+        typeof window !== "undefined" &&
+        "speechSynthesis" in window
+      ) {
+        try {
+          const utter = new SpeechSynthesisUtterance(text);
+          utter.lang = isFr ? "fr-FR" : "ar-SA";
+          utter.rate = 1.05;
+          window.speechSynthesis.speak(utter);
+        } catch {
+          // ignore
+        }
+      }
+    },
+    [isFr, lang, stopAudio, voiceEnabled]
+  );
 
   const stopCamera = useCallback(() => {
     if (streamRef.current) {
@@ -272,15 +361,16 @@ export function NavigationModal({
     );
   }, [handlePosition, isFr]);
 
+  // Modal lifecycle & GPS watch
   useEffect(() => {
     if (!open) return;
     mountedRef.current = true;
     startGpsWatch();
-    void startCamera(facingMode);
 
     return () => {
       mountedRef.current = false;
       stopCamera();
+      stopAudio();
       if (watchIdRef.current !== null && navigator.geolocation) {
         navigator.geolocation.clearWatch(watchIdRef.current);
         watchIdRef.current = null;
@@ -289,25 +379,33 @@ export function NavigationModal({
         window.clearInterval(autoGuideTimerRef.current);
         autoGuideTimerRef.current = null;
       }
-      if (audioRef.current) {
-        try {
-          audioRef.current.pause();
-        } catch {
-          // ignore
-        }
-        audioRef.current = null;
-      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
+  // Camera lifecycle: only active during live guidance with camera or split view
+  const needsCamera =
+    open && navPhase === "active" && (viewMode === "camera" || viewMode === "both");
+  useEffect(() => {
+    if (!needsCamera) {
+      stopCamera();
+      return;
+    }
+    void startCamera(facingMode);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [needsCamera, facingMode]);
+
   const calculateRoute = useCallback(
-    async (place: GeoPlace, mode: NavMode, origin: GpsFix | null) => {
+    async (
+      place: GeoPlace,
+      mode: NavMode,
+      origin: { lat: number; lng: number } | null
+    ) => {
       if (!origin) {
         setRouteError(
           isFr
-            ? "En attente du signal GPS..."
-            : "بانتظار التقاط موقع GPS..."
+            ? "En attente du point de départ (GPS ou adresse)..."
+            : "حدد موقع البداية أو انتظر إشارة GPS..."
         );
         return;
       }
@@ -324,18 +422,46 @@ export function NavigationModal({
       if (!mountedRef.current) return;
       setRouteLoading(false);
       if (error || !nextRoute) {
-        setRouteError(error || (isFr ? "Route introuvable." : "تعذّر إيجاد المسار."));
+        setRouteError(
+          error || (isFr ? "Itinéraire introuvable." : "تعذّر إيجاد المسار.")
+        );
         return;
       }
       setRoute(nextRoute);
+      lastRoutedRef.current = {
+        originLat: origin.lat,
+        originLng: origin.lng,
+        destId: place.id,
+        mode,
+      };
     },
     [isFr, lang]
   );
 
-  // Determine nearest upcoming route step based on live GPS fix
+  // Auto-calculate or refresh route when origin, destination, or transport mode changes
+  useEffect(() => {
+    if (!open || !destination || !effectiveOrigin) return;
+    const prev = lastRoutedRef.current;
+    const sameDest = prev?.destId === destination.id;
+    const sameMode = prev?.mode === navMode;
+    const moved =
+      !prev ||
+      haversineMeters(
+        prev.originLat,
+        prev.originLng,
+        effectiveOrigin.lat,
+        effectiveOrigin.lng
+      ) > 45;
+    if (!prev || !sameDest || !sameMode || moved) {
+      void calculateRoute(destination, navMode, effectiveOrigin);
+    }
+  }, [calculateRoute, destination, effectiveOrigin, navMode, open]);
+
+  // Determine nearest upcoming route step based on live GPS fix (or start of route)
   const nextStep = useMemo(() => {
     if (!route || route.steps.length === 0) return null;
-    if (!gpsFix) {
+    const refPos = effectiveOrigin;
+    if (!refPos) {
       const first = route.steps[1] ?? route.steps[0];
       return { ...first, distanceToStep: first.distanceMeters };
     }
@@ -344,7 +470,7 @@ export function NavigationModal({
     for (let i = 0; i < route.steps.length; i++) {
       const s = route.steps[i];
       if (typeof s.lat !== "number" || typeof s.lng !== "number") continue;
-      const d = haversineMeters(gpsFix.lat, gpsFix.lng, s.lat, s.lng);
+      const d = haversineMeters(refPos.lat, refPos.lng, s.lat, s.lng);
       if (d < bestDist) {
         bestDist = d;
         bestIdx = i;
@@ -355,18 +481,36 @@ export function NavigationModal({
       route.steps[bestIdx];
     const distToStep =
       typeof candidate.lat === "number" && typeof candidate.lng === "number"
-        ? haversineMeters(gpsFix.lat, gpsFix.lng, candidate.lat, candidate.lng)
+        ? haversineMeters(refPos.lat, refPos.lng, candidate.lat, candidate.lng)
         : candidate.distanceMeters;
     return { ...candidate, distanceToStep: distToStep };
-  }, [gpsFix, route]);
+  }, [effectiveOrigin, route]);
+
+  // Automatically announce new turn instructions by voice during active navigation
+  useEffect(() => {
+    if (!open || navPhase !== "active" || !voiceEnabled || !nextStep) return;
+    const key = `${destination?.id || ""}:${navMode}:${nextStep.instruction}`;
+    if (lastSpokenStepKeyRef.current === key) return;
+    lastSpokenStepKeyRef.current = key;
+    const distText = formatDistance(nextStep.distanceToStep, lang);
+    const announcement = isFr
+      ? `Dans ${distText}, ${nextStep.instruction}`
+      : `بعد ${distText}، ${nextStep.instruction}`;
+    void speakText(announcement);
+  }, [destination?.id, isFr, lang, navMode, navPhase, nextStep, open, speakText, voiceEnabled]);
 
   const remainingDistanceMeters = useMemo(() => {
-    if (!destination || !gpsFix) return route?.distanceMeters ?? null;
+    if (!destination || !effectiveOrigin) return route?.distanceMeters ?? null;
     return (
       route?.distanceMeters ??
-      haversineMeters(gpsFix.lat, gpsFix.lng, destination.lat, destination.lng)
+      haversineMeters(
+        effectiveOrigin.lat,
+        effectiveOrigin.lng,
+        destination.lat,
+        destination.lng
+      )
     );
-  }, [destination, gpsFix, route]);
+  }, [destination, effectiveOrigin, route]);
 
   const captureFrameBase64 = useCallback((): string | null => {
     const video = videoRef.current;
@@ -390,10 +534,10 @@ export function NavigationModal({
     const dataUrl = canvas.toDataURL("image/jpeg", 0.72);
     const comma = dataUrl.indexOf(",");
     return comma >= 0 ? dataUrl.slice(comma + 1) : null;
-  }, [facingMode, zoomState.digitalScale]);
+  }, [zoomState.digitalScale]);
 
   const runCameraGuidance = useCallback(async () => {
-    if (guiding) return;
+    if (guiding || !needsCamera) return;
     setGuiding(true);
     try {
       const frame = captureFrameBase64();
@@ -404,17 +548,22 @@ export function NavigationModal({
             : `موقع GPS: ${gpsFix.lat.toFixed(5)}, ${gpsFix.lng.toFixed(5)}`
           : "",
         gpsAddress ? (isFr ? `Rue: ${gpsAddress}` : `المكان: ${gpsAddress}`) : "",
+        destination
+          ? isFr
+            ? `Destination: ${destination.name}`
+            : `الوجهة: ${destination.name}`
+          : "",
         gpsFix?.speedKmh !== null && gpsFix?.speedKmh !== undefined
           ? `${Math.round(gpsFix.speedKmh)} km/h`
           : "",
         nextStep
           ? isFr
-            ? `Prochaine étape GPS: ${nextStep.instruction} (${formatDistance(
-                nextStep.distanceToStep ?? nextStep.distanceMeters,
+            ? `Prochaine étape: ${nextStep.instruction} (${formatDistance(
+                nextStep.distanceToStep,
                 lang
               )})`
-            : `الخطوة التالية GPS: ${nextStep.instruction} بعد ${formatDistance(
-                nextStep.distanceToStep ?? nextStep.distanceMeters,
+            : `الخطوة التالية: ${nextStep.instruction} بعد ${formatDistance(
+                nextStep.distanceToStep,
                 lang
               )}`
           : "",
@@ -423,8 +572,8 @@ export function NavigationModal({
         .join(" | ");
 
       const prompt = isFr
-        ? `Guidage route en direct. ${gpsLines}. Observe la caméra devant et donne 1 instruction très courte et sûre.`
-        : `توجيه طريق لحظي. ${gpsLines}. انظر للكاميرا أمامك وأعطِ توجيهاً واحداً قصيراً جداً وآمناً.`;
+        ? `Guidage route en direct (${navMode}). ${gpsLines}. Observe la caméra devant et donne 1 instruction très courte et sûre.`
+        : `توجيه طريق لحظي (${navMode}). ${gpsLines}. انظر للكاميرا أمامك وأعطِ توجيهاً واحداً قصيراً جداً وآمناً.`;
 
       const result = await sendVideoCallTurn({
         lang,
@@ -442,25 +591,12 @@ export function NavigationModal({
         setGuidanceText(result.error);
         return;
       }
-      const shortReply = result.reply || (isFr ? "Route dégagée." : "الطريق واضح.");
+      const shortReply =
+        result.reply || (isFr ? "Route dégagée." : "الطريق واضح.");
       setGuidanceText(shortReply);
       if (result.visualObservation) setVisualHint(result.visualObservation);
-
       if (voiceEnabled && shortReply) {
-        try {
-          if (audioRef.current) {
-            audioRef.current.pause();
-            audioRef.current = null;
-          }
-          const audioBase64 = await fetchAmigoTtsAudio(shortReply, lang);
-          if (audioBase64 && mountedRef.current) {
-            const audio = new Audio(`data:audio/wav;base64,${audioBase64}`);
-            audioRef.current = audio;
-            await audio.play().catch(() => {});
-          }
-        } catch {
-          // silent fallback to written guidance
-        }
+        void speakText(shortReply);
       }
     } finally {
       if (mountedRef.current) setGuiding(false);
@@ -470,18 +606,22 @@ export function NavigationModal({
     brainPreference,
     captureFrameBase64,
     contextSummary,
+    destination,
     gpsAddress,
     gpsFix,
     guiding,
     isFr,
     lang,
+    navMode,
+    needsCamera,
     nextStep,
+    speakText,
     userName,
     voiceEnabled,
   ]);
 
   useEffect(() => {
-    if (!open || !autoGuide) {
+    if (!open || !autoGuide || !needsCamera) {
       if (autoGuideTimerRef.current !== null) {
         window.clearInterval(autoGuideTimerRef.current);
         autoGuideTimerRef.current = null;
@@ -499,37 +639,99 @@ export function NavigationModal({
         autoGuideTimerRef.current = null;
       }
     };
-  }, [autoGuide, cameraReady, open, runCameraGuidance]);
+  }, [autoGuide, cameraReady, needsCamera, open, runCameraGuidance]);
 
-  const handleSearch = async (e: FormEvent) => {
+  const handleOriginSearch = async (e: FormEvent) => {
     e.preventDefault();
-    const q = searchQuery.trim();
-    if (q.length < 2 || searching) return;
-    setSearching(true);
-    setRouteError(null);
+    const q = originQuery.trim();
+    if (q.length < 2 || originSearching) return;
+    setOriginSearching(true);
+    setOriginError(null);
     const results = await searchGeoPlaces(q, lang, gpsFix);
     if (!mountedRef.current) return;
-    setSearching(false);
-    setSearchResults(results);
+    setOriginSearching(false);
+    setOriginResults(results);
     if (results.length === 0) {
-      setRouteError(
-        isFr ? "Aucun lieu trouvé." : "لم يُعثر على نتائج لهذا المكان."
+      setOriginError(
+        isFr ? "Aucun point de départ trouvé." : "لم يُعثر على عنوان البداية."
       );
     }
   };
 
-  const handleSelectPlace = (place: GeoPlace) => {
+  const handleSelectOrigin = (place: GeoPlace) => {
+    setOriginMode("custom");
+    setCustomOrigin(place);
+    setOriginQuery(place.name);
+    setOriginResults([]);
+    setOriginError(null);
+    lastRoutedRef.current = null;
+    if (destination) {
+      void calculateRoute(destination, navMode, {
+        lat: place.lat,
+        lng: place.lng,
+      });
+    }
+  };
+
+  const handleDestSearch = async (e: FormEvent) => {
+    e.preventDefault();
+    const q = destQuery.trim();
+    if (q.length < 2 || destSearching) return;
+    setDestSearching(true);
+    setRouteError(null);
+    const results = await searchGeoPlaces(q, lang, effectiveOrigin ?? gpsFix);
+    if (!mountedRef.current) return;
+    setDestSearching(false);
+    setDestResults(results);
+    if (results.length === 0) {
+      setRouteError(
+        isFr ? "Aucune destination trouvée." : "لم يُعثر على نتائج لهذه الوجهة."
+      );
+    }
+  };
+
+  const handleSelectDestination = (place: GeoPlace) => {
     setDestination(place);
     onDestinationChange?.(place);
-    setSearchResults([]);
-    setSearchQuery(place.name);
-    void calculateRoute(place, navMode, gpsFix);
+    setDestResults([]);
+    setDestQuery(place.name);
+    setRouteError(null);
+    lastRoutedRef.current = null;
+    if (effectiveOrigin) {
+      void calculateRoute(place, navMode, effectiveOrigin);
+    }
+  };
+
+  const handleSwapPoints = () => {
+    if (!destination || !customOrigin) return;
+    const prevDest = destination;
+    const prevOrigin = customOrigin;
+    setCustomOrigin(prevDest);
+    setOriginQuery(prevDest.name);
+    setDestination(prevOrigin);
+    setDestQuery(prevOrigin.name);
+    onDestinationChange?.(prevOrigin);
+    setOriginMode("custom");
+    lastRoutedRef.current = null;
   };
 
   const handleModeChange = (nextMode: NavMode) => {
     setNavMode(nextMode);
-    if (destination && gpsFix) {
-      void calculateRoute(destination, nextMode, gpsFix);
+    lastRoutedRef.current = null;
+    if (destination && effectiveOrigin) {
+      void calculateRoute(destination, nextMode, effectiveOrigin);
+    }
+  };
+
+  const handleStartNavigation = () => {
+    if (!destination) return;
+    lastSpokenStepKeyRef.current = "";
+    setNavPhase("active");
+    if (voiceEnabled && !nextStep) {
+      const startMsg = isFr
+        ? `Navigation démarrée vers ${destination.name}`
+        : `بدأت الملاحة إلى ${destination.name}`;
+      void speakText(startMsg);
     }
   };
 
@@ -542,14 +744,13 @@ export function NavigationModal({
   const handleFlipCamera = () => {
     const next = facingMode === "environment" ? "user" : "environment";
     setFacingMode(next);
-    void startCamera(next);
   };
 
   if (!open) return null;
 
-  const targetCoords = destination ?? gpsFix;
+  const targetCoords = destination ?? effectiveOrigin;
   const googleMapsUrl = destination
-    ? buildGoogleMapsDirectionsUrl(destination, gpsFix, navMode)
+    ? buildGoogleMapsDirectionsUrl(destination, effectiveOrigin, navMode)
     : gpsFix
       ? buildGoogleMapsLocationUrl(gpsFix)
       : "https://www.google.com/maps";
@@ -557,64 +758,189 @@ export function NavigationModal({
     ? buildWazeNavigateUrl(targetCoords)
     : "https://waze.com/ul";
   const osmUrl = targetCoords
-    ? buildOpenStreetMapUrl(targetCoords, destination ? gpsFix : null, navMode)
+    ? buildOpenStreetMapUrl(
+        targetCoords,
+        destination ? effectiveOrigin : null,
+        navMode
+      )
     : "https://www.openstreetmap.org";
 
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={isFr ? "Navigation GPS & Caméra" : "الملاحة الحية GPS والكاميرا"}
-      className="fixed inset-0 z-50 bg-slate-950 text-white flex flex-col overflow-hidden"
-    >
-      {/* 1. Unobstructed Live Road Camera Viewport */}
-      <div className="relative flex-1 min-h-0 bg-slate-950 overflow-hidden flex items-center justify-center">
-        <video
-          ref={videoRef}
-          autoPlay
-          playsInline
-          muted
-          style={{
-            transform: getCameraVideoTransform(
-              facingMode === "user",
-              zoomState.digitalScale,
-              zoomState.isWideView
-            ),
-          }}
-          className={`w-full h-full transition-transform duration-150 ${
-            zoomState.isWideView ? "object-contain bg-black" : "object-cover"
-          } ${cameraReady ? "opacity-100" : "opacity-0"}`}
-        />
+  const transportModes: ReadonlyArray<{
+    id: NavMode;
+    icon: typeof Car;
+    labelAr: string;
+    labelFr: string;
+  }> = [
+    { id: "driving", icon: Car, labelAr: "سيارة", labelFr: "Voiture" },
+    { id: "walking", icon: Footprints, labelAr: "مشي", labelFr: "À pied" },
+    { id: "cycling", icon: Bike, labelAr: "دراجة", labelFr: "Vélo" },
+  ];
 
-        {!cameraReady && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center bg-slate-900">
-            <Navigation className="w-10 h-10 text-sky-400 mb-3" />
-            <p className="text-sm font-semibold text-white mb-1">
-              {cameraError
-                ? isFr
-                  ? "Caméra non active"
-                  : "الكاميرا غير مفعّلة"
-                : isFr
-                  ? "Démarrage de la caméra..."
-                  : "جارٍ فتح الكاميرا..."}
-            </p>
-            {cameraError && (
-              <p className="text-xs text-slate-300 max-w-xs">{cameraError}</p>
-            )}
+  const viewModes: ReadonlyArray<{
+    id: NavViewMode;
+    icon: typeof MapIcon;
+    labelAr: string;
+    labelFr: string;
+    descAr: string;
+    descFr: string;
+  }> = [
+    {
+      id: "map",
+      icon: MapIcon,
+      labelAr: "الخريطة",
+      labelFr: "Carte",
+      descAr: "مسار فقط",
+      descFr: "Carte seule",
+    },
+    {
+      id: "camera",
+      icon: Camera,
+      labelAr: "الكاميرا",
+      labelFr: "Caméra",
+      descAr: "توجيه مرئي",
+      descFr: "Vue directe",
+    },
+    {
+      id: "both",
+      icon: Layers,
+      labelAr: "الاثنان معاً",
+      labelFr: "Les deux",
+      descAr: "خريطة + كاميرا",
+      descFr: "Carte + caméra",
+    },
+  ];
+
+  const renderCameraPane = () => (
+    <div className="relative flex-1 min-h-0 bg-slate-950 overflow-hidden flex items-center justify-center">
+      <video
+        ref={videoRef}
+        autoPlay
+        playsInline
+        muted
+        style={{
+          transform: getCameraVideoTransform(
+            facingMode === "user",
+            zoomState.digitalScale,
+            zoomState.isWideView
+          ),
+        }}
+        className={`w-full h-full transition-transform duration-150 ${
+          zoomState.isWideView ? "object-contain bg-black" : "object-cover"
+        } ${cameraReady ? "opacity-100" : "opacity-0"}`}
+      />
+
+      {!cameraReady && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center bg-slate-900">
+          <Camera className="w-8 h-8 text-sky-400 mb-2" />
+          <p className="text-xs font-semibold text-white mb-1">
+            {cameraError
+              ? isFr
+                ? "Caméra non active"
+                : "الكاميرا غير مفعّلة"
+              : isFr
+                ? "Démarrage de la caméra..."
+                : "جارٍ فتح الكاميرا..."}
+          </p>
+          {cameraError && (
+            <p className="text-[11px] text-slate-300 max-w-xs">{cameraError}</p>
+          )}
+        </div>
+      )}
+
+      {/* Flip camera button */}
+      <button
+        type="button"
+        onClick={handleFlipCamera}
+        aria-label={isFr ? "Changer de caméra" : "تبديل الكاميرا"}
+        className="absolute top-2 end-2 z-10 min-h-[34px] min-w-[34px] rounded-full bg-black/55 hover:bg-black/80 border border-white/25 flex items-center justify-center"
+      >
+        <SwitchCamera className="w-4 h-4 text-white" />
+      </button>
+
+      {/* Compact Zoom Selector pinned at bottom edge of camera frame */}
+      {cameraReady && (
+        <div className="absolute bottom-2 inset-x-0 z-10 flex justify-center pointer-events-none">
+          <div
+            dir="ltr"
+            className="pointer-events-auto inline-flex items-center gap-0.5 p-0.5 rounded-full bg-black/60 backdrop-blur-md border border-white/20"
+          >
+            {CAMERA_ZOOM_PRESETS.map((z) => {
+              const active = zoomState.requested === z;
+              return (
+                <button
+                  key={z}
+                  type="button"
+                  onClick={() => void handleSelectZoom(z)}
+                  className={`min-w-[36px] h-7 px-2 rounded-full text-[11px] font-mono font-bold transition-colors ${
+                    active
+                      ? "bg-amber-400 text-slate-950"
+                      : "text-slate-100 hover:bg-white/15"
+                  }`}
+                >
+                  {getZoomLabel(z)}
+                </button>
+              );
+            })}
           </div>
-        )}
+        </div>
+      )}
+    </div>
+  );
 
-        {/* Slim Top HUD Bar */}
-        <div className="absolute top-0 inset-x-0 z-20 px-3 pt-2 pb-4 bg-gradient-to-b from-black/80 via-black/45 to-transparent flex items-center justify-between gap-2">
+  const renderSyncLinks = () => (
+    <div className="grid grid-cols-3 gap-1.5">
+      <a
+        href={googleMapsUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="inline-flex items-center justify-center gap-1 px-2 py-2 rounded-xl bg-blue-700 hover:bg-blue-600 text-[11px] font-semibold text-white min-h-[36px]"
+      >
+        <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+        <span className="truncate">Google Maps</span>
+      </a>
+      <a
+        href={wazeUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="inline-flex items-center justify-center gap-1 px-2 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-[11px] font-semibold text-white min-h-[36px]"
+      >
+        <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+        <span className="truncate">Waze</span>
+      </a>
+      <a
+        href={osmUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="inline-flex items-center justify-center gap-1 px-2 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-[11px] font-semibold text-slate-100 min-h-[36px]"
+      >
+        <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+        <span className="truncate">OSM Map</span>
+      </a>
+    </div>
+  );
+
+  // =========================
+  // PHASE 1: ROUTE PLANNER
+  // =========================
+  if (navPhase === "plan") {
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={isFr ? "Planifier l'itinéraire" : "تخطيط المسار والملاحة"}
+        className="fixed inset-0 z-50 bg-slate-950 text-white flex flex-col overflow-hidden"
+      >
+        {/* Top Header */}
+        <div className="shrink-0 px-3 py-2.5 bg-slate-900 border-b border-white/10 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-9 h-9 rounded-full bg-sky-600/90 border border-sky-300/40 flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 rounded-full bg-sky-600 flex items-center justify-center shrink-0">
               <Navigation className="w-4 h-4 text-white" />
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h2 className="text-sm font-bold text-white truncate">
-                  {isFr ? "Navigation GPS" : "الملاحة الحية"}
-                </h2>
+              <h2 className="text-sm font-bold text-white truncate">
+                {isFr ? "Navigation gratuite AMIGO" : "الملاحة الحية المجانية"}
+              </h2>
+              <p className="text-[11px] text-slate-300 truncate flex items-center gap-1.5">
                 <span
                   className={`inline-block w-2 h-2 rounded-full shrink-0 ${
                     gpsStatus === "active"
@@ -624,141 +950,517 @@ export function NavigationModal({
                         : "bg-rose-400"
                   }`}
                 />
-              </div>
-              <p className="text-[11px] text-slate-200 font-mono truncate" dir="ltr">
-                {gpsFix
-                  ? `${gpsFix.speedKmh !== null ? `${Math.round(gpsFix.speedKmh)} km/h` : "0 km/h"}${
-                      headingToCardinal(gpsFix.headingDeg, lang)
-                        ? ` · ${headingToCardinal(gpsFix.headingDeg, lang)}`
-                        : ""
-                    }${
-                      gpsFix.accuracyMeters !== null
-                        ? ` · ±${Math.round(gpsFix.accuracyMeters)}m`
-                        : ""
-                    }`
-                  : gpsStatus === "locating"
-                    ? isFr
-                      ? "Recherche GPS..."
-                      : "جارٍ تحديد الموقع..."
-                    : isFr
-                      ? "GPS inactif"
-                      : "لا توجد إشارة GPS"}
+                <span>
+                  {gpsStatus === "active"
+                    ? gpsAddress ||
+                      (isFr ? "Position GPS active" : "تم تحديد موقعك عبر GPS")
+                    : gpsStatus === "locating"
+                      ? isFr
+                        ? "Recherche du signal GPS..."
+                        : "جارٍ تحديد موقعك عبر GPS..."
+                      : gpsError ||
+                        (isFr
+                          ? "Saisissez votre départ manuellement"
+                          : "يمكنك كتابة موقعك يدوياً")}
+                </span>
               </p>
             </div>
           </div>
-
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={handleFlipCamera}
-              aria-label={isFr ? "Changer de caméra" : "تبديل الكاميرا"}
-              className="min-h-[38px] min-w-[38px] rounded-full bg-black/50 hover:bg-black/75 border border-white/20 flex items-center justify-center"
+              onClick={startGpsWatch}
+              aria-label={isFr ? "Actualiser GPS" : "تحديث الموقع"}
+              className="min-h-[36px] min-w-[36px] rounded-full bg-slate-800 hover:bg-slate-700 border border-white/15 flex items-center justify-center"
             >
-              <SwitchCamera className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setVoiceEnabled((v) => !v)}
-              aria-label={isFr ? "Voix de guidage" : "الصوت"}
-              className={`min-h-[38px] min-w-[38px] rounded-full border flex items-center justify-center ${
-                voiceEnabled
-                  ? "bg-sky-600/85 border-sky-300 text-white"
-                  : "bg-black/50 border-white/20 text-slate-300"
-              }`}
-            >
-              {voiceEnabled ? (
-                <Volume2 className="w-4 h-4" />
-              ) : (
-                <VolumeX className="w-4 h-4" />
-              )}
+              <RefreshCw className="w-4 h-4 text-slate-200" />
             </button>
             <button
               type="button"
               onClick={onClose}
               aria-label={isFr ? "Fermer" : "إغلاق"}
-              className="min-h-[38px] min-w-[38px] rounded-full bg-black/50 hover:bg-black/75 border border-white/20 flex items-center justify-center"
+              className="min-h-[36px] min-w-[36px] rounded-full bg-slate-800 hover:bg-slate-700 border border-white/15 flex items-center justify-center"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* Minimal Next-Turn Banner when route active */}
-        {nextStep && (
-          <div className="absolute top-16 inset-x-3 z-10 pointer-events-none flex justify-center">
-            <div className="max-w-md w-full rounded-xl bg-sky-900/85 backdrop-blur-md border border-sky-300/40 px-3 py-2 flex items-center justify-between gap-2 shadow-lg">
-              <div className="flex items-center gap-2 min-w-0">
-                <Compass className="w-4 h-4 text-sky-300 shrink-0" />
-                <span className="text-xs font-bold text-white truncate">
-                  {nextStep.instruction}
+        {/* Live Interactive Free Map Preview */}
+        <div className="relative h-44 sm:h-52 shrink-0 border-b border-white/15">
+          <LiveOsmMap
+            lang={lang}
+            origin={effectiveOrigin}
+            destination={destination}
+            gpsFix={gpsFix}
+            routeCoordinates={route?.coordinates}
+            recenterSignal={recenterSignal}
+          />
+          {route && remainingDistanceMeters !== null && (
+            <div className="absolute top-2 start-2 z-[400] px-2.5 py-1 rounded-full bg-slate-950/90 border border-sky-400/50 text-xs font-mono font-bold text-emerald-300 shadow-lg">
+              {formatDistance(remainingDistanceMeters, lang)} ·{" "}
+              {formatDuration(route.durationSeconds, lang)}
+            </div>
+          )}
+        </div>
+
+        {/* Google-Maps-Style Planning Sheet */}
+        <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3 space-y-3 bg-slate-950 pb-safe">
+          {/* 1. Where are you? (Origin) */}
+          <div className="rounded-2xl bg-slate-900 border border-white/10 p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
+                <MapPin className="w-3.5 h-3.5" />
+                <span>{isFr ? "Où êtes-vous ?" : "أين موقعك؟"}</span>
+              </label>
+              <div className="inline-flex rounded-lg bg-slate-950 border border-white/10 p-0.5 gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOriginMode("gps");
+                    setOriginResults([]);
+                    setOriginError(null);
+                    lastRoutedRef.current = null;
+                    setRecenterSignal((n) => n + 1);
+                  }}
+                  className={`px-2 py-1 rounded-md text-[10px] font-semibold ${
+                    originMode === "gps"
+                      ? "bg-emerald-600 text-white"
+                      : "text-slate-300 hover:bg-white/10"
+                  }`}
+                >
+                  {isFr ? "Mon GPS" : "موقعي GPS"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOriginMode("custom")}
+                  className={`px-2 py-1 rounded-md text-[10px] font-semibold ${
+                    originMode === "custom"
+                      ? "bg-emerald-600 text-white"
+                      : "text-slate-300 hover:bg-white/10"
+                  }`}
+                >
+                  {isFr ? "Autre lieu" : "عنوان آخر"}
+                </button>
+              </div>
+            </div>
+
+            {originMode === "gps" ? (
+              <div className="px-3 py-2 rounded-xl bg-slate-950 border border-emerald-500/30 text-xs text-slate-100 flex items-center justify-between gap-2">
+                <span className="truncate">
+                  {gpsAddress ||
+                    (gpsFix
+                      ? `${gpsFix.lat.toFixed(5)}, ${gpsFix.lng.toFixed(5)}`
+                      : isFr
+                        ? "En attente du GPS..."
+                        : "بانتظار التقاط موقعك عبر GPS...")}
+                </span>
+                <span className="text-[10px] text-emerald-400 font-semibold shrink-0">
+                  GPS
                 </span>
               </div>
-              <span className="text-[11px] font-mono text-sky-200 shrink-0">
-                {formatDistance(
-                  nextStep.distanceToStep ?? nextStep.distanceMeters,
-                  lang
+            ) : (
+              <div className="space-y-1.5">
+                <form onSubmit={handleOriginSearch} className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={originQuery}
+                    onChange={(e) => setOriginQuery(e.target.value)}
+                    placeholder={
+                      isFr
+                        ? "Adresse de départ..."
+                        : "اكتب نقطة الانطلاق (حي، شارع، مدينة...)"
+                    }
+                    className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-white/20 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 min-h-[38px]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={originSearching || originQuery.trim().length < 2}
+                    aria-label={isFr ? "Chercher départ" : "بحث نقطة الانطلاق"}
+                    className="min-h-[38px] min-w-[38px] rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 flex items-center justify-center shrink-0"
+                  >
+                    {originSearching ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Search className="w-4 h-4" />
+                    )}
+                  </button>
+                </form>
+                {originError && (
+                  <p className="text-[11px] text-amber-300">{originError}</p>
                 )}
-              </span>
-            </div>
-          </div>
-        )}
+                {originResults.length > 0 && (
+                  <div className="rounded-xl bg-slate-950 border border-white/15 divide-y divide-white/10 max-h-32 overflow-y-auto">
+                    {originResults.map((place) => (
+                      <button
+                        key={place.id}
+                        type="button"
+                        onClick={() => handleSelectOrigin(place)}
+                        className="w-full text-start px-3 py-2 hover:bg-slate-800 transition-colors"
+                      >
+                        <p className="text-xs font-semibold text-white truncate">
+                          {place.name}
+                        </p>
+                        <p className="text-[10px] text-slate-400 truncate">
+                          {place.displayName}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
-        {/* Compact Zoom Selector pinned at bottom edge of camera frame */}
-        {cameraReady && (
-          <div className="absolute bottom-2 inset-x-0 z-10 flex justify-center pointer-events-none">
-            <div
-              dir="ltr"
-              className="pointer-events-auto inline-flex items-center gap-0.5 p-0.5 rounded-full bg-black/55 backdrop-blur-md border border-white/20"
-            >
-              {CAMERA_ZOOM_PRESETS.map((z) => {
-                const active = zoomState.requested === z;
+            {/* 2. Where do you want to go? (Destination) */}
+            <div className="pt-1 flex items-center justify-between gap-2">
+              <label className="text-xs font-bold text-rose-300 flex items-center gap-1.5">
+                <Compass className="w-3.5 h-3.5" />
+                <span>
+                  {isFr ? "Où voulez-vous aller ?" : "أين تريد الذهاب؟"}
+                </span>
+              </label>
+              {originMode === "custom" && customOrigin && destination && (
+                <button
+                  type="button"
+                  onClick={handleSwapPoints}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-200"
+                >
+                  <ArrowUpDown className="w-3 h-3" />
+                  <span>{isFr ? "Inverser" : "عكس"}</span>
+                </button>
+              )}
+            </div>
+
+            <form onSubmit={handleDestSearch} className="flex gap-1.5">
+              <input
+                type="text"
+                value={destQuery}
+                onChange={(e) => setDestQuery(e.target.value)}
+                placeholder={
+                  isFr
+                    ? "Destination (rue, lieu, ville...)"
+                    : "اكتب الوجهة (شارع، معلم، مدينة...)"
+                }
+                className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-white/20 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500 min-h-[40px]"
+              />
+              <button
+                type="submit"
+                disabled={destSearching || destQuery.trim().length < 2}
+                aria-label={isFr ? "Chercher destination" : "بحث الوجهة"}
+                className="min-h-[40px] min-w-[40px] rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-45 flex items-center justify-center shrink-0"
+              >
+                {destSearching ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Search className="w-4 h-4" />
+                )}
+              </button>
+            </form>
+
+            {destResults.length > 0 && (
+              <div className="rounded-xl bg-slate-950 border border-white/15 divide-y divide-white/10 max-h-36 overflow-y-auto">
+                {destResults.map((place) => (
+                  <button
+                    key={place.id}
+                    type="button"
+                    onClick={() => handleSelectDestination(place)}
+                    className="w-full text-start px-3 py-2 hover:bg-slate-800 transition-colors"
+                  >
+                    <p className="text-xs font-semibold text-white truncate">
+                      {place.name}
+                    </p>
+                    <p className="text-[10px] text-slate-400 truncate">
+                      {place.displayName}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {destination && (
+              <div className="px-3 py-1.5 rounded-xl bg-sky-950/60 border border-sky-500/35 flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-sky-100 font-semibold truncate">
+                  {destination.name}
+                </span>
+                {routeLoading ? (
+                  <span className="inline-flex items-center gap-1 text-sky-300 shrink-0">
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                    <span>{isFr ? "Calcul..." : "جارٍ الحساب..."}</span>
+                  </span>
+                ) : route && remainingDistanceMeters !== null ? (
+                  <span className="font-mono font-bold text-emerald-300 shrink-0">
+                    {formatDistance(remainingDistanceMeters, lang)} ·{" "}
+                    {formatDuration(route.durationSeconds, lang)}
+                  </span>
+                ) : routeError ? (
+                  <span className="text-amber-300 shrink-0">{routeError}</span>
+                ) : null}
+              </div>
+            )}
+          </div>
+
+          {/* 3. Transport Mode */}
+          <div className="rounded-2xl bg-slate-900 border border-white/10 p-3 space-y-2">
+            <p className="text-xs font-bold text-slate-200">
+              {isFr ? "Mode de transport" : "وسيلة النقل"}
+            </p>
+            <div className="grid grid-cols-3 gap-2">
+              {transportModes.map((m) => {
+                const Icon = m.icon;
+                const active = navMode === m.id;
                 return (
                   <button
-                    key={z}
+                    key={m.id}
                     type="button"
-                    onClick={() => void handleSelectZoom(z)}
-                    className={`min-w-[38px] h-7 px-2 rounded-full text-[11px] font-mono font-bold transition-colors ${
+                    onClick={() => handleModeChange(m.id)}
+                    className={`flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-xl border text-xs font-bold transition-colors ${
                       active
-                        ? "bg-amber-400 text-slate-950"
-                        : "text-slate-100 hover:bg-white/15"
+                        ? "bg-sky-600 border-sky-300 text-white"
+                        : "bg-slate-950 border-white/10 text-slate-300 hover:bg-slate-800"
                     }`}
                   >
-                    {getZoomLabel(z)}
+                    <Icon className="w-5 h-5" />
+                    <span>{isFr ? m.labelFr : m.labelAr}</span>
                   </button>
                 );
               })}
             </div>
           </div>
+
+          {/* 4. Display & Guidance Mode + Voice */}
+          <div className="rounded-2xl bg-slate-900 border border-white/10 p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-bold text-slate-200">
+                {isFr ? "Mode d'affichage" : "طريقة التوجيه والعرض"}
+              </p>
+              <button
+                type="button"
+                onClick={() => setVoiceEnabled((v) => !v)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-bold transition-colors ${
+                  voiceEnabled
+                    ? "bg-emerald-600/25 border-emerald-400/60 text-emerald-200"
+                    : "bg-slate-950 border-white/15 text-slate-400"
+                }`}
+              >
+                {voiceEnabled ? (
+                  <Volume2 className="w-3.5 h-3.5" />
+                ) : (
+                  <VolumeX className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {voiceEnabled
+                    ? isFr
+                      ? "Voix : ON"
+                      : "الصوت: مفعّل"
+                    : isFr
+                      ? "Voix : OFF"
+                      : "الصوت: صامت"}
+                </span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              {viewModes.map((vm) => {
+                const Icon = vm.icon;
+                const active = viewMode === vm.id;
+                return (
+                  <button
+                    key={vm.id}
+                    type="button"
+                    onClick={() => setViewMode(vm.id)}
+                    className={`flex flex-col items-center justify-center gap-1 py-2.5 px-1.5 rounded-xl border text-center transition-colors ${
+                      active
+                        ? "bg-emerald-600 border-emerald-300 text-white"
+                        : "bg-slate-950 border-white/10 text-slate-300 hover:bg-slate-800"
+                    }`}
+                  >
+                    <Icon className="w-5 h-5" />
+                    <span className="text-[11px] font-bold leading-tight">
+                      {isFr ? vm.labelFr : vm.labelAr}
+                    </span>
+                    <span
+                      className={`text-[10px] leading-tight ${
+                        active ? "text-emerald-100" : "text-slate-400"
+                      }`}
+                    >
+                      {isFr ? vm.descFr : vm.descAr}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 5. Start Navigation CTA */}
+          <button
+            type="button"
+            disabled={!destination}
+            onClick={handleStartNavigation}
+            className="w-full py-3 px-4 rounded-2xl bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-700 disabled:text-slate-400 text-slate-950 text-sm font-extrabold flex items-center justify-center gap-2 shadow-lg transition-colors min-h-[48px]"
+          >
+            <Navigation className="w-4 h-4" />
+            <span>
+              {destination
+                ? isFr
+                  ? "Démarrer la navigation"
+                  : "ابدأ الملاحة الآن"
+                : isFr
+                  ? "Choisissez d'abord une destination"
+                  : "اختر وجهتك أولاً لبدء الملاحة"}
+            </span>
+          </button>
+
+          {/* 6. External Free Sync Links */}
+          <div className="space-y-1.5 pb-1">
+            <p className="text-[10px] text-slate-400 text-center">
+              {isFr
+                ? "Ou ouvrir directement dans une application externe (gratuit)"
+                : "أو فتح المسار مباشرة في تطبيق ملاحة خارجي (مجاني)"}
+            </p>
+            {renderSyncLinks()}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // =========================
+  // PHASE 2: ACTIVE GUIDANCE
+  // =========================
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={isFr ? "Navigation active" : "الملاحة النشطة"}
+      className="fixed inset-0 z-50 bg-slate-950 text-white flex flex-col overflow-hidden"
+    >
+      {/* Slim Top Active HUD */}
+      <div className="shrink-0 px-2.5 py-2 bg-slate-950 border-b border-white/10 flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => setNavPhase("plan")}
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-[11px] font-bold text-white shrink-0 min-h-[34px]"
+        >
+          <ArrowLeft className={`w-3.5 h-3.5 ${isFr ? "" : "rotate-180"}`} />
+          <span>{isFr ? "Modifier" : "تغيير"}</span>
+        </button>
+
+        {/* Live Switch: Map / Camera / Both */}
+        <div className="inline-flex items-center p-0.5 rounded-xl bg-slate-900 border border-white/15 gap-0.5">
+          {viewModes.map((vm) => {
+            const Icon = vm.icon;
+            const active = viewMode === vm.id;
+            return (
+              <button
+                key={vm.id}
+                type="button"
+                onClick={() => setViewMode(vm.id)}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold min-h-[30px] ${
+                  active
+                    ? "bg-sky-600 text-white"
+                    : "text-slate-300 hover:bg-white/10"
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span className="hidden xs:inline sm:inline">
+                  {isFr ? vm.labelFr : vm.labelAr}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => setVoiceEnabled((v) => !v)}
+            aria-label={isFr ? "Voix de guidage" : "الصوت"}
+            className={`min-h-[34px] min-w-[34px] rounded-full border flex items-center justify-center ${
+              voiceEnabled
+                ? "bg-emerald-600/80 border-emerald-300 text-white"
+                : "bg-slate-800 border-white/20 text-slate-300"
+            }`}
+          >
+            {voiceEnabled ? (
+              <Volume2 className="w-4 h-4" />
+            ) : (
+              <VolumeX className="w-4 h-4" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={isFr ? "Fermer" : "إغلاق"}
+            className="min-h-[34px] min-w-[34px] rounded-full bg-slate-800 hover:bg-slate-700 border border-white/20 flex items-center justify-center"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Next-Turn Maneuver Banner */}
+      <div className="shrink-0 px-3 py-2 bg-sky-900 border-b border-sky-400/35 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <Compass className="w-5 h-5 text-sky-300 shrink-0" />
+          <div className="min-w-0">
+            <p className="text-xs font-extrabold text-white truncate">
+              {nextStep
+                ? nextStep.instruction
+                : destination
+                  ? isFr
+                    ? `Vers ${destination.name}`
+                    : `باتجاه ${destination.name}`
+                  : isFr
+                    ? "Navigation en cours"
+                    : "الملاحة جارية"}
+            </p>
+            <p className="text-[10px] text-sky-200 font-mono truncate" dir="ltr">
+              {gpsFix
+                ? `${gpsFix.speedKmh !== null ? `${Math.round(gpsFix.speedKmh)} km/h` : "0 km/h"}${
+                    headingToCardinal(gpsFix.headingDeg, lang)
+                      ? ` · ${headingToCardinal(gpsFix.headingDeg, lang)}`
+                      : ""
+                  }`
+                : isFr
+                  ? "GPS en attente"
+                  : "بانتظار GPS"}
+            </p>
+          </div>
+        </div>
+        {nextStep && (
+          <span className="text-sm font-mono font-black text-amber-300 shrink-0">
+            {formatDistance(nextStep.distanceToStep, lang)}
+          </span>
         )}
       </div>
 
-      {/* 2. Dedicated Bottom GPS, Route & Guidance Dock BELOW the Camera */}
-      <div className="shrink-0 bg-slate-950 border-t border-white/15 px-3 pt-2.5 pb-safe space-y-2 z-20 max-h-[52vh] overflow-y-auto">
-        {/* Current GPS Location Strip */}
-        <div className="flex items-center justify-between gap-2 text-[11px] bg-slate-900 border border-white/10 rounded-xl px-2.5 py-1.5">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-            <span className="truncate text-slate-100">
-              {gpsAddress ||
-                (gpsFix
-                  ? `${gpsFix.lat.toFixed(5)}, ${gpsFix.lng.toFixed(5)}`
-                  : gpsError ||
-                    (isFr ? "En attente du GPS..." : "جارٍ التقاط موقعك..."))}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={startGpsWatch}
-            aria-label={isFr ? "Actualiser GPS" : "تحديث الموقع"}
-            className="p-1 rounded-lg hover:bg-white/10 text-slate-300 shrink-0"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-          </button>
-        </div>
+      {/* Main Viewport: Map / Camera / Split 50-50 */}
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+        {(viewMode === "camera" || viewMode === "both") && renderCameraPane()}
 
-        {/* Concise AI Camera Guidance Output */}
-        {(guidanceText || visualHint) && (
-          <div className="rounded-xl bg-emerald-950/60 border border-emerald-500/35 px-3 py-1.5 space-y-0.5">
+        {(viewMode === "map" || viewMode === "both") && (
+          <div
+            className={`relative flex-1 min-h-0 ${
+              viewMode === "both" ? "border-t border-white/25" : ""
+            }`}
+          >
+            <LiveOsmMap
+              lang={lang}
+              origin={effectiveOrigin}
+              destination={destination}
+              gpsFix={gpsFix}
+              routeCoordinates={route?.coordinates}
+              recenterSignal={recenterSignal}
+            />
+          </div>
+        )}
+      </div>
+
+      {/* Dedicated Bottom Control Dock BELOW Viewport */}
+      <div className="shrink-0 bg-slate-950 border-t border-white/15 px-3 pt-2 pb-safe space-y-2 z-20">
+        {/* Camera AI Guidance Output (only when camera active) */}
+        {viewMode !== "map" && (guidanceText || visualHint) && (
+          <div className="rounded-xl bg-emerald-950/70 border border-emerald-500/35 px-2.5 py-1.5 space-y-0.5">
             {visualHint && (
               <p className="text-[10px] text-emerald-300 flex items-center gap-1 truncate">
                 <Eye className="w-3 h-3 shrink-0" />
@@ -773,163 +1475,66 @@ export function NavigationModal({
           </div>
         )}
 
-        {/* Destination Search Form */}
-        <form onSubmit={handleSearch} className="flex items-center gap-1.5">
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={
-              isFr ? "Destination (rue, lieu...)" : "ابحث عن وجهة (شارع، مكان...)"
-            }
-            className="flex-1 px-3 py-2 rounded-xl bg-slate-900 border border-white/20 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500 min-h-[38px]"
-          />
-          <button
-            type="submit"
-            disabled={searching || searchQuery.trim().length < 2}
-            aria-label={isFr ? "Rechercher" : "بحث"}
-            className="min-h-[38px] min-w-[38px] rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-45 flex items-center justify-center shrink-0"
-          >
-            {searching ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <Search className="w-4 h-4" />
-            )}
-          </button>
-        </form>
-
-        {/* Search Results */}
-        {searchResults.length > 0 && (
-          <div className="rounded-xl bg-slate-900 border border-white/15 divide-y divide-white/10 max-h-32 overflow-y-auto">
-            {searchResults.map((place) => (
-              <button
-                key={place.id}
-                type="button"
-                onClick={() => handleSelectPlace(place)}
-                className="w-full text-start px-3 py-2 hover:bg-slate-800 transition-colors"
-              >
-                <p className="text-xs font-semibold text-white truncate">
-                  {place.name}
-                </p>
-                <p className="text-[10px] text-slate-400 truncate">
-                  {place.displayName}
-                </p>
-              </button>
-            ))}
+        {/* ETA + Remaining Distance Row */}
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <div className="min-w-0">
+            <span className="font-bold text-white truncate block">
+              {destination?.name || (isFr ? "En route" : "على الطريق")}
+            </span>
           </div>
-        )}
-
-        {/* Route Summary + Mode Selector */}
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="inline-flex items-center p-0.5 rounded-xl bg-slate-900 border border-white/15 gap-0.5">
-            {(
-              [
-                { id: "driving" as NavMode, icon: Car, labelAr: "سيارة", labelFr: "Auto" },
-                { id: "walking" as NavMode, icon: Footprints, labelAr: "مشي", labelFr: "Pied" },
-                { id: "cycling" as NavMode, icon: Bike, labelAr: "دراجة", labelFr: "Vélo" },
-              ] as const
-            ).map((m) => {
-              const Icon = m.icon;
-              const active = navMode === m.id;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => handleModeChange(m.id)}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium min-h-[30px] ${
-                    active
-                      ? "bg-sky-600 text-white"
-                      : "text-slate-300 hover:bg-white/10"
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                  <span>{isFr ? m.labelFr : m.labelAr}</span>
-                </button>
-              );
-            })}
-          </div>
-
           {routeLoading ? (
-            <span className="text-[11px] text-sky-300 inline-flex items-center gap-1">
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              <span>{isFr ? "Calcul..." : "جارٍ الحساب..."}</span>
+            <span className="text-[11px] text-sky-300 inline-flex items-center gap-1 shrink-0">
+              <Loader2 className="w-3 h-3 animate-spin" />
+              <span>{isFr ? "Recalcul..." : "إعادة حساب..."}</span>
             </span>
           ) : route && remainingDistanceMeters !== null ? (
-            <span className="text-xs font-mono font-bold text-emerald-300">
-              {formatDistance(remainingDistanceMeters, lang)} ·{" "}
-              {formatDuration(route.durationSeconds, lang)}
+            <span className="font-mono font-bold text-emerald-300 shrink-0">
+              {formatDuration(route.durationSeconds, lang)} ·{" "}
+              {formatDistance(remainingDistanceMeters, lang)}
             </span>
-          ) : routeError ? (
-            <span className="text-[11px] text-amber-300">{routeError}</span>
           ) : null}
         </div>
 
-        {/* Camera Guidance Trigger + Auto Toggle */}
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            disabled={guiding}
-            onClick={() => void runCameraGuidance()}
-            className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-bold text-white min-h-[40px]"
-          >
-            {guiding ? (
-              <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-            ) : (
-              <Eye className="w-4 h-4 shrink-0" />
-            )}
-            <span>
-              {isFr ? "Guider avec la caméra" : "وجّهني الآن بالكاميرا"}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setAutoGuide((prev) => !prev)}
-            className={`px-3 py-2 rounded-xl border text-[11px] font-semibold min-h-[40px] whitespace-nowrap ${
-              autoGuide
-                ? "bg-amber-400 text-slate-950 border-amber-300"
-                : "bg-slate-900 text-slate-200 border-white/15 hover:bg-slate-800"
-            }`}
-          >
-            {autoGuide
-              ? isFr
-                ? "Auto: ON"
-                : "تلقائي: مفعّل"
-              : isFr
-                ? "Auto: OFF"
-                : "تلقائي"}
-          </button>
-        </div>
+        {/* Camera AI Action Row (when Camera or Both) */}
+        {viewMode !== "map" && (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={guiding}
+              onClick={() => void runCameraGuidance()}
+              className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-bold text-white min-h-[38px]"
+            >
+              {guiding ? (
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+              ) : (
+                <Eye className="w-4 h-4 shrink-0" />
+              )}
+              <span>
+                {isFr ? "Guider par caméra" : "وجّهني الآن بالكاميرا"}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setAutoGuide((prev) => !prev)}
+              className={`px-3 py-2 rounded-xl border text-[11px] font-bold min-h-[38px] whitespace-nowrap ${
+                autoGuide
+                  ? "bg-amber-400 text-slate-950 border-amber-300"
+                  : "bg-slate-900 text-slate-200 border-white/15 hover:bg-slate-800"
+              }`}
+            >
+              {autoGuide
+                ? isFr
+                  ? "Auto: ON"
+                  : "تلقائي: ON"
+                : isFr
+                  ? "Auto"
+                  : "تلقائي"}
+            </button>
+          </div>
+        )}
 
-        {/* Sync External Navigation Apps (Zero API Key Deep Links!) */}
-        <div className="grid grid-cols-3 gap-1.5 pb-1">
-          <a
-            href={googleMapsUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center justify-center gap-1 px-2 py-2 rounded-xl bg-blue-700 hover:bg-blue-600 text-[11px] font-semibold text-white min-h-[38px]"
-          >
-            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">Google Maps</span>
-          </a>
-          <a
-            href={wazeUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center justify-center gap-1 px-2 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-[11px] font-semibold text-white min-h-[38px]"
-          >
-            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">Waze</span>
-          </a>
-          <a
-            href={osmUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center justify-center gap-1 px-2 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-[11px] font-semibold text-slate-100 min-h-[38px]"
-          >
-            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">OSM Map</span>
-          </a>
-        </div>
+        {/* Sync External Navigation Apps */}
+        <div className="pb-1">{renderSyncLinks()}</div>
       </div>
     </div>
   );

@@ -32,6 +32,7 @@ export interface NavRoute {
   durationSeconds: number;
   summary: string;
   steps: NavRouteStep[];
+  coordinates?: Array<[number, number]>;
   mode: NavMode;
 }
 
@@ -212,6 +213,7 @@ export async function fetchOsrmRoute(params: {
         durationSeconds: Number(data.durationSeconds) || 0,
         summary: data.summary || "",
         steps: data.steps,
+        coordinates: Array.isArray(data.coordinates) ? data.coordinates : [],
         mode: data.mode || params.mode,
       },
     };

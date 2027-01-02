@@ -5768,7 +5768,7 @@ async function createServer() {
         6
       )},${fromLat.toFixed(6)};${toLng.toFixed(6)},${toLat.toFixed(
         6
-      )}?overview=false&steps=true`;
+      )}?overview=full&geometries=geojson&steps=true`;
       const upstream = await withTimeout(
         fetch(url, { headers: { "User-Agent": "AMIGO1-Assistant/1.0" } }),
         10000,
@@ -5785,6 +5785,10 @@ async function createServer() {
         routes?: Array<{
           distance?: number;
           duration?: number;
+          geometry?: {
+            type?: string;
+            coordinates?: Array<[number, number]>;
+          };
           legs?: Array<{
             summary?: string;
             steps?: Array<{
@@ -5822,11 +5826,37 @@ async function createServer() {
         })
         .filter((s) => s.instruction.length > 0);
 
+      const rawCoords = Array.isArray(route.geometry?.coordinates)
+        ? route.geometry!.coordinates!
+        : [];
+      const stride = Math.max(1, Math.ceil(rawCoords.length / 800));
+      const coordinates: Array<[number, number]> = [];
+      for (let i = 0; i < rawCoords.length; i += stride) {
+        const pt = rawCoords[i];
+        if (Array.isArray(pt) && Number.isFinite(pt[0]) && Number.isFinite(pt[1])) {
+          coordinates.push([Number(pt[1]), Number(pt[0])]);
+        }
+      }
+      if (rawCoords.length > 1) {
+        const lastPt = rawCoords[rawCoords.length - 1];
+        if (
+          Array.isArray(lastPt) &&
+          Number.isFinite(lastPt[0]) &&
+          Number.isFinite(lastPt[1])
+        ) {
+          const prev = coordinates[coordinates.length - 1];
+          if (!prev || prev[0] !== Number(lastPt[1]) || prev[1] !== Number(lastPt[0])) {
+            coordinates.push([Number(lastPt[1]), Number(lastPt[0])]);
+          }
+        }
+      }
+
       res.json({
         distanceMeters: Math.round(Number(route.distance) || 0),
         durationSeconds: Math.round(Number(route.duration) || 0),
         summary: sanitizeString(leg?.summary, 140),
         steps,
+        coordinates,
         mode: rawMode === "walking" ? "walking" : rawMode === "cycling" ? "cycling" : "driving",
       });
     } catch {
